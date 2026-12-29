@@ -10,7 +10,8 @@ import { buildDocx } from './lib/docx.js';
 import { CancelledError, exportDocument } from './lib/engine.js';
 import { createImageLoader } from './lib/images.js';
 import { renderText } from './lib/layout.js';
-import { clearBlobs, putBlob } from './lib/store.js';
+import { ACTIVE, canRemember, restoreJobs, snapshot, trimHistory } from './lib/queue.js';
+import { clearBlobs, putBlob, pageCache, prunePages } from './lib/store.js';
 import { normalizeFormats, planDownloads, redactUrl } from './lib/url.js';
 
 const MIME = {
@@ -18,7 +19,8 @@ const MIME = {
   txt: 'text/plain;charset=utf-8',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
-const ACTIVE = new Set(['queued', 'running']);
+let remember = false;
+let writes = Promise.resolve();
 
 /** @type {Array<object>} */
 let jobs = [];
@@ -31,15 +33,14 @@ let activeController = null;
 function load() {
   if (!loaded) {
     loaded = (async () => {
-      const stored = await chrome.storage.session.get('jobs');
-      jobs = stored.jobs || [];
-      // A job that was running when the worker stopped cannot be resumed.
-      for (const job of jobs) {
-        if (job.status === 'running') {
-          job.status = 'error';
-          job.error = 'The download was interrupted. Try again.';
-        }
-      }
+      await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+      const [session, local] = await Promise.all([
+        chrome.storage.session.get('jobs'),
+        chrome.storage.local.get(['remember', 'history']),
+      ]);
+      remember = !!local.remember;
+      jobs = restoreJobs(session.jobs, remember ? local.history : []);
+      await cleanupPages();
       await clearBlobs().catch(() => {});
       await save();
     })();
@@ -47,9 +48,25 @@ function load() {
   return loaded;
 }
 
-async function save() {
-  await chrome.storage.session.set({ jobs });
-  updateBadge();
+async function cleanupPages() {
+  const keep = remember ? jobs.filter((job) =>
+    canRemember(job) && ['running', 'paused', 'queued', 'error'].includes(job.status)
+    && pendingFormats(job).includes('pdf')
+  ).map((job) => job.id) : [];
+  await prunePages(new Set(keep)).catch(() => {});
+}
+
+// Serialize transitions. Frequent progress updates stay in session storage.
+function save(durable = true) {
+  writes = writes.catch(() => {}).then(async () => {
+    jobs = trimHistory(jobs);
+    await chrome.storage.session.set({ jobs });
+    if (durable) {
+      await chrome.storage.local.set({ remember, history: remember ? snapshot(jobs) : [] });
+    }
+    updateBadge();
+  });
+  return writes;
 }
 
 function updateBadge() {
@@ -75,7 +92,7 @@ async function update(job, changes, { force = false } = {}) {
   // Page-by-page progress is frequent; write at most ~5 times a second.
   if (force || Date.now() - lastSave > 200) {
     lastSave = Date.now();
-    await save();
+    await save(force);
     notifyTab(job);
   }
 }
@@ -117,9 +134,15 @@ async function saveFile(bytes, filename, mime, signal) {
 // ---------------------------------------------------------------- queue
 
 async function runJob(job, signal) {
+  if (!pendingFormats(job).length) {
+    await update(job, { status: job.warning ? 'partial' : 'done', step: '' }, { force: true });
+    return;
+  }
   await update(job, { status: 'running', step: 'Opening document', page: 0, total: 0, error: '' }, { force: true });
 
-  const result = await exportDocument({ ...job, formats: pendingFormats(job) }, {
+  const cache = remember && canRemember(job) && job.site === 'scribd'
+    ? pageCache(job.id, () => remember) : null;
+  const result = await exportDocument({ ...job, cache, formats: pendingFormats(job) }, {
     signal,
     isCancelled: () => signal.aborted,
     onProgress: (progress) => {
@@ -127,9 +150,10 @@ async function runJob(job, signal) {
     },
   });
 
-  const notes = [];
+  const notes = job.warning ? [job.warning] : [];
   if (result.lockedPages) {
-    notes.push(`${result.lockedPages} of ${result.totalPages} pages were restricted on Studocu and omitted`);
+    const note = `${result.lockedPages} of ${result.totalPages} pages were restricted on Studocu and omitted`;
+    if (!notes.includes(note)) notes.push(note);
   }
   async function saveOne(format) {
     let bytes;
@@ -149,7 +173,12 @@ async function runJob(job, signal) {
     await update(job, { step: `Saving ${format.toUpperCase()}` }, { force: true });
     return saveFile(bytes, `${job.name}.${format}`, MIME[format], signal);
   }
-  await saveOutputs(job, saveOne, save, signal);
+  await saveOutputs(job, saveOne, async () => {
+    job.warning = notes.join('. ');
+    job.page = result.pageCount;
+    job.total = result.totalPages;
+    await save();
+  }, signal);
   await update(
     job,
     { status: notes.length ? 'partial' : 'done', step: '', page: result.pageCount,
@@ -169,16 +198,18 @@ async function pump() {
       try {
         await runJob(job, activeController.signal);
       } catch (error) {
+        const paused = activeController.signal.reason === 'pause';
         const wasCancelled = error instanceof CancelledError || activeController.signal.aborted;
         await update(
           job,
           wasCancelled
-            ? { status: 'cancelled', step: '', error: '' }
+            ? { status: paused ? 'paused' : 'cancelled', step: '', error: '' }
             : { status: 'error', step: '', error: String(error?.message || error) },
           { force: true }
         );
       }
       activeController = null;
+      await cleanupPages();
     }
   } finally {
     running = false;
@@ -188,7 +219,7 @@ async function pump() {
   }
 }
 
-async function enqueue(urls, formats, sourceTabId) {
+async function enqueue(urls, formats, sourceTabId, privateSession) {
   const active = jobs.filter((job) => ACTIVE.has(job.status));
   const plan = planDownloads(urls, {
     ids: new Set(active.map((job) => job.docId)),
@@ -199,6 +230,8 @@ async function enqueue(urls, formats, sourceTabId) {
   for (const item of plan.jobs) {
     jobs.push({
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: Date.now(),
+      privateSession,
       docId: item.info.key,
       site: item.info.site,
       name: item.baseName,
@@ -216,12 +249,6 @@ async function enqueue(urls, formats, sourceTabId) {
       sourceTabId: sourceTabId ?? null,
     });
   }
-  // Keep the list short: drop the oldest finished jobs.
-  while (jobs.length > 50) {
-    const index = jobs.findIndex((job) => !ACTIVE.has(job.status));
-    if (index < 0) break;
-    jobs.splice(index, 1);
-  }
   await save();
   pump();
   return { added: plan.jobs.length, invalid: plan.invalid.map(redactUrl), duplicates: plan.duplicates.length };
@@ -230,23 +257,50 @@ async function enqueue(urls, formats, sourceTabId) {
 async function handle(message, sender) {
   await load();
   switch (message.type) {
+    case 'ready':
+      return { ok: true };
     case 'enqueue': {
       let formats = message.formats;
       if (!formats) formats = (await chrome.storage.local.get('formats')).formats;
-      return enqueue(message.urls || [], formats, message.fromPage ? sender.tab?.id : null);
+      const privateSession = Boolean(sender.tab?.incognito || message.incognito || chrome.extension?.inIncognitoContext);
+      return enqueue(message.urls || [], formats, message.fromPage ? sender.tab?.id : null, privateSession);
     }
+    case 'remember':
+      remember = !!message.enabled;
+      await save();
+      await cleanupPages();
+      return { ok: true };
+    case 'resume': {
+      const job = jobs.find((item) => item.id === message.id);
+      if (job?.status === 'paused') {
+        job.status = 'queued';
+        await save();
+        pump();
+      }
+      return { ok: true };
+    }
+    case 'pause':
     case 'cancel': {
       const job = jobs.find((candidate) => candidate.id === message.id);
-      if (job?.status === 'running') activeController?.abort(new CancelledError());
-      else if (job?.status === 'queued') Object.assign(job, { status: 'cancelled' });
-      await save();
+      const pause = message.type === 'pause';
+      if (job?.status === 'running') {
+        activeController?.abort(pause ? 'pause' : new CancelledError());
+      } else if (job && ACTIVE.has(job.status)) {
+        job.status = pause ? 'paused' : 'cancelled';
+        notifyTab(job);
+        await save();
+        if (!pause) await cleanupPages();
+      }
       return { ok: true };
     }
     case 'retry': {
       const job = jobs.find((candidate) => candidate.id === message.id);
       if (job && !ACTIVE.has(job.status)) {
-        if (!pendingFormats(job).length) job.files = [];
-        Object.assign(job, { status: 'queued', error: '', warning: '', page: 0, total: 0 });
+        if (!pendingFormats(job).length) {
+          job.files = [];
+          job.warning = '';
+        }
+        Object.assign(job, { status: 'queued', error: '', page: 0, total: 0 });
         await save();
         pump();
       }
@@ -255,10 +309,12 @@ async function handle(message, sender) {
     case 'remove':
       jobs = jobs.filter((job) => job.id !== message.id || ACTIVE.has(job.status));
       await save();
+      await cleanupPages();
       return { ok: true };
     case 'clear-finished':
       jobs = jobs.filter((job) => ACTIVE.has(job.status));
       await save();
+      await cleanupPages();
       return { ok: true };
     default:
       return undefined;

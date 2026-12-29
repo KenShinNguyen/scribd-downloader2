@@ -8,7 +8,7 @@
 // Polling is done from here (the service worker), not with timers inside
 // the page: Chrome throttles timers in background tabs heavily.
 
-import { PDFDocument } from '../vendor/pdf-lib.esm.min.js';
+import { pdfBuilder } from './pdf.js';
 import { classifyLoadFailure } from './diagnostics.js';
 import {
   checkBatch,
@@ -16,6 +16,7 @@ import {
   failureInfo,
   isolatePage,
   pageInfo,
+  pageFingerprint,
   preparePage,
   releaseBatch,
   startBatch,
@@ -96,19 +97,6 @@ const PRINT_OPTIONS = {
   pageRanges: '1',
   transferMode: 'ReturnAsBase64',
 };
-
-async function mergePdf(pdfPages, checkCancel) {
-  const merged = await PDFDocument.create();
-  for (const bytes of pdfPages) {
-    checkCancel();
-    const source = await PDFDocument.load(bytes);
-    if (source.getPageCount() !== 1) throw new Error('Expected one PDF sheet per page.');
-    const [copied] = await merged.copyPages(source, [0]);
-    merged.addPage(copied);
-  }
-  if (merged.getPageCount() !== pdfPages.length) throw new Error('PDF page count mismatch.');
-  return merged.save();
-}
 
 /**
  * job: { site, openUrl (or embedUrl), formats }
@@ -224,7 +212,7 @@ export async function exportScribd({ job, evaluate, send, printPage, waitForCoun
   await evaluate(() => window.scrollTo(0, 0));
 
   const total = info.count;
-  const pdfPages = [];
+  const builder = wantsPdf ? await pdfBuilder(checkCancel, job.cache) : null;
   const pages = [];
   onProgress({ step: 'Downloading pages', page: 0, total });
 
@@ -263,7 +251,10 @@ export async function exportScribd({ job, evaluate, send, printPage, waitForCoun
           size = await evaluate(isolatePage, pageNum);
         }
         if (!size) throw new Error(`Page ${pageNum} of ${total} could not be printed.`);
-        pdfPages.push(await printPage(size));
+        const signature = job.cache
+          ? await evaluate(pageFingerprint, pageNum, total, size).catch(() => null)
+          : null;
+        await builder.append(() => printPage(size), pageNum, signature);
         onProgress({ step: 'Downloading pages', page: pageNum, total });
       }
     } else {
@@ -276,9 +267,8 @@ export async function exportScribd({ job, evaluate, send, printPage, waitForCoun
 
   let pdf = null;
   if (wantsPdf) {
-    if (pdfPages.length !== total) throw new Error('Incomplete PDF.');
     onProgress({ step: 'Building PDF' });
-    pdf = await mergePdf(pdfPages, checkCancel);
+    pdf = await builder.finish(total);
   }
   return { pdf, pages, pageCount: total, totalPages: total, lockedPages: 0 };
 }
@@ -296,7 +286,7 @@ export async function exportStudocu({ job, evaluate, send, printPage, waitForCou
   await evaluate(studocuPrepare);
 
   const total = info.count;
-  const pdfPages = [];
+  const builder = wantsPdf ? await pdfBuilder(checkCancel) : null;
   const pages = [];
   let saved = 0;
   let locked = 0;
@@ -337,7 +327,7 @@ export async function exportStudocu({ job, evaluate, send, printPage, waitForCou
     }
     if (wantsPdf) {
       if (!(await evaluate(studocuIsolate, pageNum))) throw new Error(`Could not print page ${pageNum}.`);
-      pdfPages.push(await printPage(size));
+      await builder.append(() => printPage(size));
     }
     await evaluate(studocuRemoveClone, pageNum);
     saved += 1;
@@ -351,7 +341,7 @@ export async function exportStudocu({ job, evaluate, send, printPage, waitForCou
   let pdf = null;
   if (wantsPdf) {
     onProgress({ step: 'Building PDF' });
-    pdf = await mergePdf(pdfPages, checkCancel);
+    pdf = await builder.finish(saved);
   }
   return { pdf, pages, pageCount: saved, totalPages: total, lockedPages: locked };
 }

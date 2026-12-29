@@ -92,7 +92,10 @@
       const result = await chrome.runtime.sendMessage({ type: 'enqueue', urls: [location.href], fromPage: true });
       if (result?.error) throw new Error(result.error);
       if (result.added) show('Waiting…', 'busy');
-      else if (result.duplicates) show('Already downloading…', 'busy');
+      else if (result.duplicates) {
+        busy = false;
+        show('Already in queue · Open extension');
+      }
       else {
         busy = false;
         show('Not a document page', 'error');
@@ -116,6 +119,9 @@
         'busy',
         job.step === 'Downloading pages' ? percent : 0
       );
+    } else if (job.status === 'paused') {
+      busy = false;
+      show('Paused · Resume in extension');
     } else if (job.status === 'partial') {
       busy = false;
       jobId = null;

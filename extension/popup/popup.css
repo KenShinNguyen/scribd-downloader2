@@ -376,6 +376,10 @@ textarea:focus {
   cursor: pointer;
 }
 
+#remember-row {
+  padding: 11px 14px;
+}
+
 .row + .row {
   border-top: 1px solid var(--border);
 }
