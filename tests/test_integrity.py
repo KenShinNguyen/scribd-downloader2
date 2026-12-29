@@ -5,6 +5,8 @@ from unittest.mock import Mock
 import pytest
 from pypdf import PdfReader, PdfWriter
 
+from scribd_downloader import output, pdf
+
 
 def test_generated_name_already_used(sd):
     jobs, _ = sd.plan_downloads(
@@ -26,7 +28,7 @@ def test_racing_writers_keep_both_files_and_existing_output(sd, tmp_path):
 
 
 def test_failed_publish_cleans_up(sd, tmp_path, monkeypatch):
-    monkeypatch.setattr(sd.os, "replace", Mock(side_effect=OSError("failed")))
+    monkeypatch.setattr(output.os, "replace", Mock(side_effect=OSError("failed")))
     with pytest.raises(OSError, match="failed"):
         sd.write_text_file([], tmp_path / "file.txt")
     assert not list(tmp_path.iterdir())
@@ -37,8 +39,8 @@ def export(sd, tmp_path, monkeypatch):
     driver = Mock()
     driver.execute_script.return_value = 3
     for name in ("configure_command_timeout", "load_page_batch", "release_page_batch"):
-        monkeypatch.setattr(sd, name, Mock())
-    monkeypatch.setattr(sd.time, "sleep", Mock())
+        monkeypatch.setattr(pdf, name, Mock())
+    monkeypatch.setattr(pdf.time, "sleep", Mock())
     target = tmp_path / "report.pdf"
     target.write_bytes(b"previous")
 
@@ -55,7 +57,7 @@ def export(sd, tmp_path, monkeypatch):
             writer.write(str(path))
             return str(path)
 
-        monkeypatch.setattr(sd, "export_single_page", print_page)
+        monkeypatch.setattr(pdf, "export_single_page", print_page)
         return sd.save_pdf_pages_individually(driver, str(target), expected_pages=3)
 
     return run

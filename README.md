@@ -137,6 +137,23 @@ and does not publish the incomplete PDF.
 
 ---
 
+### Python package (1.4.0)
+
+Keep the `scribd_downloader/` directory beside `scribd-downloader.py` when
+running from a checkout. Copying just the script is no longer sufficient.
+The original command and `python -m scribd_downloader` accept the same arguments.
+
+To run from any directory, install the package from the repository root in
+your Python environment. This also installs the required dependencies.
+
+```bash
+python -m pip install .
+scribd-downloader --version
+scribd-downloader --show-config
+```
+
+The Chrome extension is separate and stays at version 1.3.0.
+
 ## Usage
 
 1. **Run the script**
@@ -363,13 +380,37 @@ $env:SCRIBD_EXPORT_BATCH_SIZE="4"
 python scribd-downloader.py
 ```
 
-Useful variables:
+### Browser and export settings
 
-- `SCRIBD_CDP_TIMEOUT` - ChromeDriver command timeout in seconds for `Page.printToPDF`
-- `SCRIBD_PAGE_LOAD_TIMEOUT` - Maximum direct page-loading time in seconds (default: `120`)
-- `SCRIBD_EXPORT_BATCH_SIZE` - Maximum fully loaded pages kept in Chrome at once (default: `8`)
-- `SCRIBD_DOCUMENT_READY_TIMEOUT` - Seconds to wait for the Scribd viewer to show its pages (default: `30`)
-- `SCRIBD_HEADLESS=0` - Run with a visible browser when debugging rendering issues locally
+CLI flags take precedence over environment variables, then built-in defaults.
+Use `--show-config` to check the effective settings as JSON without opening
+Chrome, reading links or creating files. Invalid values cause exit code 2
+before downloading. For example, a batch size of zero used to be raised to
+one automatically and now reports an error.
+
+| Option | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `--batch-size` | `SCRIBD_EXPORT_BATCH_SIZE` | 8 | Pages per batch, minimum 1 |
+| `--page-timeout` | `SCRIBD_PAGE_LOAD_TIMEOUT` | 120 | Seconds to load each batch, minimum 10 |
+| `--ready-timeout` | `SCRIBD_DOCUMENT_READY_TIMEOUT` | 30 | Seconds for viewer startup, minimum 1 |
+| `--cdp-timeout` | `SCRIBD_CDP_TIMEOUT` | 600 | Seconds per print command, minimum 1 |
+| `--print-retries` | `SCRIBD_PRINT_RETRIES` | 3 | Extra attempts for a missing or unmeasurable page, 0 disables retries |
+| `--headless` / `--no-headless` | `SCRIBD_HEADLESS` | 1 | Use 1/0, yes/no, on/off or true/false |
+
+```bash
+python scribd-downloader.py --batch-size 4 --page-timeout 180 --show-config
+python -m scribd_downloader --file links.txt --batch-size 4 --format all
+```
+
+### Python source layout
+
+| Module in `scribd_downloader/` | Responsibility |
+|---|---|
+| `cli.py`, `config.py`, `urls.py` | Commands, validated settings, links and filenames |
+| `pipeline.py` | One document per browser session and cleanup |
+| `browser.py`, `diagnostics.py`, `printing.py` | Chrome setup, viewer readiness, page loading and print styles |
+| `extraction.py`, `layout.py`, `images.py` | Read page geometry, reconstruct paragraphs and process images |
+| `pdf.py`, `text.py`, `word.py`, `output.py` | Build each requested format and save without overwriting existing files |
 
 ---
 
@@ -400,6 +441,7 @@ On Windows PowerShell, use `$env:SCRIBD_E2E="1"; python -m pytest -m e2e -v`. To
 |-----------|------:|----------------|
 | `tests/test_urls.py` | 36 | Accepts `www`, locale (`de.`/`es.`/`fr.`), no-`www`, no-scheme, `http`, uppercase, no-title, `/doc/` and `/embeds/` links. Rejects lookalike domains (`notscribd.com`, `evil-scribd.com`, `scribd.com.evil.com`) and non-document pages. Keeps and URL-encodes `secret_password`, redacts it in output. Safe filenames. |
 | `tests/test_integrity.py` | 6 | Concurrent saves, collisions, cleanup, retries and PDF sheet counts. |
+| `tests/test_config.py` | 12 | Entry points, CLI precedence, validation, Chrome options and timeouts, batch sizes and retry limits. |
 | `tests/test_cli.py` | 10 | Format parsing, default arguments match the old behaviour, links from arguments / files / stdin / prompt, duplicate removal, name clashes, bulk run continues after a failure with the right summary and exit code. |
 | `tests/test_diagnostics.py` | 13 | Waits until the page count is stable, survives script errors while loading, times out cleanly. Recognises Cloudflare checks, blocked access, missing documents (Scribd's real "Document Not Found" text), bad `secret_password`, private documents and login walls. Saves debug screenshot + HTML and never prints the password. |
 | `tests/test_layout.py` | 34 | Rebuilding text from positioned HTML: joining runs, spaces vs punctuation, non-breaking spaces, bullets drawn in tiny fonts or as tiny sprite images, column gaps to tabs, wrapped lines, hyphenation, list items, bold lead-ins, headings, centring, styles, reading order of text and images, colour parsing. |
