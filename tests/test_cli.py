@@ -5,6 +5,8 @@ import io
 
 import pytest
 
+from scribd_downloader import cli
+
 A = "https://www.scribd.com/document/111/Report"
 B = "https://de.scribd.com/document/222/Report"
 C = "https://www.scribd.com/document/333/Other"
@@ -70,13 +72,13 @@ def test_main_rejects_invalid_link(sd, capsys):
 def test_main_bulk_downloads_continue_after_a_failure(sd, monkeypatch, tmp_path, capsys):
     calls = []
 
-    def fake_download(job, formats, output_dir):
+    def fake_download(job, formats, output_dir, *, settings):
         calls.append((job["info"]["doc_id"], formats, output_dir))
         if job["info"]["doc_id"] == "222":
             raise RuntimeError("No printable document pages were detected.\n  Reason: test")
         return {}
 
-    monkeypatch.setattr(sd, "download_document", fake_download)
+    monkeypatch.setattr(cli, "download_document", fake_download)
     out_dir = tmp_path / "out"
 
     with pytest.raises(SystemExit) as exit_info:
@@ -95,7 +97,7 @@ def test_main_bulk_downloads_continue_after_a_failure(sd, monkeypatch, tmp_path,
 
 
 def test_main_succeeds_with_exit_code_zero(sd, monkeypatch):
-    monkeypatch.setattr(sd, "download_document", lambda job, formats, output_dir: {})
+    monkeypatch.setattr(cli, "download_document", lambda job, formats, output_dir, *, settings: {})
     assert sd.main([A]) is None
 
 

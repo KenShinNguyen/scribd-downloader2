@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scribd-downloader2"
+description = "Export Scribd documents as PDF, TXT and DOCX"
+requires-python = ">=3.10"
+dynamic = ["version", "dependencies"]
+
+[project.scripts]
+scribd-downloader = "scribd_downloader.cli:main"
+
+[tool.setuptools]
+packages = ["scribd_downloader"]
+
+[tool.setuptools.dynamic]
+version = {attr = "scribd_downloader.__version__"}
+dependencies = {file = ["requirements.txt"]}
