@@ -34,3 +34,11 @@ def publish_output(staged, filename):
             os.unlink(candidate)
             raise
         return candidate
+
+
+def write_utf8(text, filename):
+    """Publish a UTF-8 document and return its actual, collision-safe path."""
+    with staged_output(filename) as staged:
+        with open(staged, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        return publish_output(staged, filename)

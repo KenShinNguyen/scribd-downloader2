@@ -76,24 +76,8 @@ def export_single_page(driver, index, page_count, spool_dir):
             oldStyle.remove();
         }
 
-        /*
-         * Restore all pages before measuring.
-         */
-        pages.forEach((page) => {
-            page.style.removeProperty('display');
-            page.style.removeProperty('visibility');
-            page.style.removeProperty('position');
-            page.style.removeProperty('top');
-            page.style.removeProperty('left');
-            page.style.removeProperty('right');
-            page.style.removeProperty('bottom');
-            page.style.removeProperty('margin');
-            page.style.removeProperty('break-after');
-            page.style.removeProperty('page-break-after');
-            page.style.removeProperty('break-before');
-            page.style.removeProperty('page-break-before');
-        });
-
+        // Keep inline positioning intact. Later batches still need the
+        // original containing blocks to measure absolute text coordinates.
         const rect = target.getBoundingClientRect();
 
         const width = Math.ceil(rect.width);
@@ -242,24 +226,27 @@ def export_single_page(driver, index, page_count, spool_dir):
         },
     )
 
-    result = driver.execute_cdp_cmd(
-        "Page.printToPDF",
-        {
-            "landscape": False,
-            "displayHeaderFooter": False,
-            "printBackground": True,
-            "scale": 1,
-            "paperWidth": width_inches,
-            "paperHeight": height_inches,
-            "marginTop": 0,
-            "marginBottom": 0,
-            "marginLeft": 0,
-            "marginRight": 0,
-            "preferCSSPageSize": True,
-            "pageRanges": "1",
-            "transferMode": "ReturnAsBase64",
-        },
-    )
+    try:
+        result = driver.execute_cdp_cmd(
+            "Page.printToPDF",
+            {
+                "landscape": False,
+                "displayHeaderFooter": False,
+                "printBackground": True,
+                "scale": 1,
+                "paperWidth": width_inches,
+                "paperHeight": height_inches,
+                "marginTop": 0,
+                "marginBottom": 0,
+                "marginLeft": 0,
+                "marginRight": 0,
+                "preferCSSPageSize": True,
+                "pageRanges": "1",
+                "transferMode": "ReturnAsBase64",
+            },
+        )
+    finally:
+        driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": ""})
 
     pdf_bytes = base64.b64decode(
         result["data"]

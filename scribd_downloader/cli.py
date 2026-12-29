@@ -20,23 +20,21 @@ def parse_formats(value):
     if not requested:
         raise argparse.ArgumentTypeError("at least one format is required")
 
-    if "all" in requested:
-        return SUPPORTED_FORMATS
-
-    unknown = [part for part in requested if part not in SUPPORTED_FORMATS]
+    requested = ["md" if part == "markdown" else part for part in requested]
+    unknown = [part for part in requested if part != "all" and part not in SUPPORTED_FORMATS]
     if unknown:
         raise argparse.ArgumentTypeError(
             f"unsupported format(s): {', '.join(unknown)} "
             f"(choose from {', '.join(SUPPORTED_FORMATS)} or all)"
         )
 
-    return tuple(dict.fromkeys(requested))
+    return SUPPORTED_FORMATS if "all" in requested else tuple(dict.fromkeys(requested))
 
 
 def build_arg_parser():
     parser = argparse.ArgumentParser(
         prog="scribd-downloader.py",
-        description="Download Scribd documents as PDF, TXT or DOCX.",
+        description="Download Scribd documents as PDF, TXT, DOCX or Markdown.",
         epilog=(
             "examples:\n"
             "  python scribd-downloader.py\n"
@@ -67,7 +65,7 @@ def build_arg_parser():
         type=parse_formats,
         default=("pdf",),
         metavar="FORMATS",
-        help="Comma-separated output formats: pdf, txt, docx, or all (default: pdf).",
+        help="Comma-separated output formats: pdf, txt, docx, md, or all (default: pdf).",
     )
     parser.add_argument(
         "-o",
@@ -76,9 +74,15 @@ def build_arg_parser():
         metavar="DIR",
         help="Folder to save files in (default: current folder).",
     )
+    parser.add_argument("--editable-word", action=argparse.BooleanOptionalAction,
+                        help="Use flowing text, headings and native tables for DOCX.")
+    parser.add_argument("--toc", action=argparse.BooleanOptionalAction,
+                        help="Add a linked outline to Markdown when headings are detected.")
+    parser.add_argument("--metadata", action=argparse.BooleanOptionalAction,
+                        help="Write a JSON file with source ID, page count and output filenames.")
     parser.add_argument("--version", action="version", version=f"scribd-downloader {__version__}")
     parser.add_argument("--show-config", action="store_true",
-                        help="Print effective browser and export settings as JSON and exit.")
+                        help="Print effective settings as JSON and exit.")
     group = parser.add_argument_group("browser and export settings")
     group.add_argument("--batch-size", dest="export_batch_size", type=int,
                        help="Pages loaded together (default: 8).")
@@ -139,6 +143,9 @@ def main(argv=None):
             cdp_timeout=args.cdp_timeout,
             print_retries=args.print_retries,
             headless=args.headless,
+            toc=args.toc,
+            metadata=args.metadata,
+            editable_word=args.editable_word,
         )
     except ValueError as error:
         parser.error(str(error))
