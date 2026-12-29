@@ -105,7 +105,7 @@ class Paragraph {
  * loadImage(src, crop) -> { data: Uint8Array, crop } (crop still to apply in Word, or null).
  * Returns { bytes, failedImages }.
  */
-export async function buildDocx(pages, { loadImage } = {}) {
+export async function buildDocx(pages, { loadImage, signal } = {}) {
   let failedImages = 0;
   let drawingId = 0;
   let zOrder = 0;
@@ -114,6 +114,7 @@ export async function buildDocx(pages, { loadImage } = {}) {
   const footers = [];
 
   async function getImage(block) {
+    signal?.throwIfAborted();
     const key = `${block.src}\n${JSON.stringify(block.crop || null)}`;
     if (!imageCache.has(key)) {
       let value = null;
@@ -302,6 +303,7 @@ export async function buildDocx(pages, { loadImage } = {}) {
   let sectionXml = '';
 
   for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+    signal?.throwIfAborted();
     const page = pages[pageIndex];
     const widthPx = Number(page.width) || DEFAULT_WIDTH_PX;
     const heightPx = Number(page.height) || DEFAULT_HEIGHT_PX;

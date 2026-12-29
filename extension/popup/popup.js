@@ -130,6 +130,8 @@ function statusText(job) {
     case 'running':
       if (job.total && job.step === 'Downloading pages') return `Page ${job.page} of ${job.total}`;
       return `${job.step || 'Starting'}…`;
+    case 'partial':
+      return `⚠ Saved ${job.page}/${job.total} pages · ${job.warning}`;
     case 'done': {
       const pages = `${job.total} page${job.total === 1 ? '' : 's'}`;
       return job.warning ? `✓ Saved · ${pages} · ${job.warning}` : `✓ Saved · ${pages} · ${formats}`;
@@ -152,16 +154,19 @@ function renderJob(job) {
 
   const status = document.createElement('div');
   status.className = 'job-status';
-  status.textContent = statusText(job);
+  const saved = job.files?.map((file) => file.format.toUpperCase()).join(', ');
+  status.textContent = saved && ['error', 'cancelled'].includes(job.status)
+    ? `Saved ${saved} · ${statusText(job)}` : statusText(job);
 
   const actions = document.createElement('div');
   actions.className = 'job-actions';
   if (job.status === 'queued' || job.status === 'running') {
     actions.append(iconButton('cancel', 'Cancel', () => send({ type: 'cancel', id: job.id })));
   } else {
-    if (job.status === 'done' && job.files?.length) {
+    if (job.files?.length) {
       actions.append(iconButton('folder', 'Show in folder', () => chrome.downloads.show(job.files[0].downloadId)));
-    } else {
+    }
+    if (job.status !== 'done') {
       actions.append(iconButton('retry', 'Try again', () => send({ type: 'retry', id: job.id })));
     }
     actions.append(iconButton('remove', 'Remove from list', () => send({ type: 'remove', id: job.id })));

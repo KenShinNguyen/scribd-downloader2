@@ -42,7 +42,6 @@ const READY_TIMEOUT_MS = 45_000;
 const PAGE_TIMEOUT_MS = 60_000;
 const TAB_LOAD_TIMEOUT_MS = 60_000;
 const STUDOCU_PAGE_WAIT_MS = 8_000; // a page Studocu sends usually appears in 1-2 s
-const STUDOCU_LOCKED_WAIT_MS = 1_200; // once pages stop arriving, check the rest quickly
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -53,11 +52,13 @@ function base64ToBytes(base64) {
   return bytes;
 }
 
-function waitForTabLoad(tabId) {
+function waitForTabLoad(tabId, signal) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => done(), TAB_LOAD_TIMEOUT_MS);
+    const onAbort = () => done(new CancelledError());
+    const timer = setTimeout(() => done(new Error('The document tab timed out.')), TAB_LOAD_TIMEOUT_MS);
     const done = (error) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       chrome.tabs.onUpdated.removeListener(onUpdated);
       chrome.tabs.onRemoved.removeListener(onRemoved);
       if (error) reject(error);
@@ -69,6 +70,8 @@ function waitForTabLoad(tabId) {
     const onRemoved = (id) => {
       if (id === tabId) done(new CancelledError());
     };
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener('abort', onAbort);
     chrome.tabs.onUpdated.addListener(onUpdated);
     chrome.tabs.onRemoved.addListener(onRemoved);
     chrome.tabs.get(tabId).then(
@@ -99,9 +102,11 @@ async function mergePdf(pdfPages, checkCancel) {
   for (const bytes of pdfPages) {
     checkCancel();
     const source = await PDFDocument.load(bytes);
+    if (source.getPageCount() !== 1) throw new Error('Expected one PDF sheet per page.');
     const [copied] = await merged.copyPages(source, [0]);
     merged.addPage(copied);
   }
+  if (merged.getPageCount() !== pdfPages.length) throw new Error('PDF page count mismatch.');
   return merged.save();
 }
 
@@ -109,7 +114,7 @@ async function mergePdf(pdfPages, checkCancel) {
  * job: { site, openUrl (or embedUrl), formats }
  * Returns { pdf: Uint8Array | null, pages, pageCount, totalPages, lockedPages }.
  */
-export async function exportDocument(job, { isCancelled = () => false, onProgress = () => {} } = {}) {
+export async function exportDocument(job, { signal, isCancelled = () => false, onProgress = () => {} } = {}) {
   let detached = false;
   let tabId = null;
   const target = () => ({ tabId });
@@ -147,6 +152,7 @@ export async function exportDocument(job, { isCancelled = () => false, onProgres
     let stable = 0;
     const readyBy = Date.now() + READY_TIMEOUT_MS;
     while (Date.now() < readyBy) {
+      checkCancel();
       info = (await evaluate(check).catch(() => null)) || { count: 0 };
       if (info.count > 0 && info.count === last) {
         if (++stable >= 2) break;
@@ -170,7 +176,7 @@ export async function exportDocument(job, { isCancelled = () => false, onProgres
   try {
     const tab = await chrome.tabs.create({ url: job.openUrl || job.embedUrl, active: false });
     tabId = tab.id;
-    await waitForTabLoad(tabId);
+    await waitForTabLoad(tabId, signal);
     checkCancel();
 
     chrome.debugger.onDetach.addListener(onDetach);
@@ -193,7 +199,17 @@ export async function exportDocument(job, { isCancelled = () => false, onProgres
 
 // ---------------------------------------------------------------- Scribd
 
-async function exportScribd({ job, evaluate, send, printPage, waitForCount, failWithReason, checkCancel, onProgress }) {
+function validatePages(pages, numbers) {
+  for (const [index, number] of numbers.entries()) {
+    const page = pages?.[index];
+    if (page?.pageNum !== number || !(page.width > 0 && page.height > 0)) {
+      throw new Error(`Could not read page ${number}.`);
+    }
+  }
+  return pages;
+}
+
+export async function exportScribd({ job, evaluate, send, printPage, waitForCount, failWithReason, checkCancel, onProgress }) {
   const wantsPdf = job.formats.includes('pdf');
   const wantsContent = job.formats.includes('txt') || job.formats.includes('docx');
 
@@ -237,12 +253,16 @@ async function exportScribd({ job, evaluate, send, printPage, waitForCount, fail
 
     if (wantsContent) {
       await send('Emulation.setEmulatedMedia', { media: '' });
-      pages.push(...(await evaluate(extractPages, numbers)));
+      pages.push(...validatePages(await evaluate(extractPages, numbers), numbers));
     }
     if (wantsPdf) {
       for (const pageNum of numbers) {
-        const size = await evaluate(isolatePage, pageNum);
-        if (!size) continue;
+        let size = await evaluate(isolatePage, pageNum);
+        for (let attempt = 1; !size && attempt <= 3; attempt++) {
+          await sleep(250 * attempt);
+          size = await evaluate(isolatePage, pageNum);
+        }
+        if (!size) throw new Error(`Page ${pageNum} of ${total} could not be printed.`);
         pdfPages.push(await printPage(size));
         onProgress({ step: 'Downloading pages', page: pageNum, total });
       }
@@ -256,7 +276,7 @@ async function exportScribd({ job, evaluate, send, printPage, waitForCount, fail
 
   let pdf = null;
   if (wantsPdf) {
-    if (!pdfPages.length) throw new Error('No pages could be printed.');
+    if (pdfPages.length !== total) throw new Error('Incomplete PDF.');
     onProgress({ step: 'Building PDF' });
     pdf = await mergePdf(pdfPages, checkCancel);
   }
@@ -265,7 +285,7 @@ async function exportScribd({ job, evaluate, send, printPage, waitForCount, fail
 
 // ---------------------------------------------------------------- Studocu
 
-async function exportStudocu({ job, evaluate, send, printPage, waitForCount, failWithReason, checkCancel, onProgress }) {
+export async function exportStudocu({ job, evaluate, send, printPage, waitForCount, failWithReason, checkCancel, onProgress }) {
   const wantsPdf = job.formats.includes('pdf');
   const wantsContent = job.formats.includes('txt') || job.formats.includes('docx');
 
@@ -280,43 +300,43 @@ async function exportStudocu({ job, evaluate, send, printPage, waitForCount, fai
   const pages = [];
   let saved = 0;
   let locked = 0;
-  let misses = 0;
+
   onProgress({ step: 'Downloading pages', page: 0, total });
 
   for (let index = 0; index < total; index++) {
     const pageNum = index + 1;
     // Scroll the page into view and wait for Studocu to fill it in.
-    const deadline = Date.now() + (misses >= 2 ? STUDOCU_LOCKED_WAIT_MS : STUDOCU_PAGE_WAIT_MS);
+    const deadline = Date.now() + STUDOCU_PAGE_WAIT_MS;
     let state;
     for (;;) {
       state = await evaluate(studocuLoadPage, index);
       if (state.loaded || state.locked || !state.exists || Date.now() > deadline) break;
       await sleep(200);
     }
-    if (!state.loaded) {
+    if (state.locked) {
       locked += 1;
-      misses += 1;
       onProgress({ step: 'Downloading pages', page: pageNum, total });
       continue;
     }
-    misses = 0;
+    if (!state.exists) throw new Error(`Page ${pageNum} was not found.`);
+    if (!state.loaded) throw new Error(`Page ${pageNum} timed out. Check the document and retry.`);
 
     const size = await evaluate(studocuClonePage, index, pageNum);
-    if (!size) {
-      locked += 1;
-      continue;
-    }
+    if (!size) throw new Error(`Could not render page ${pageNum}.`);
     const readyBy = Date.now() + 15_000;
-    while (!(await evaluate(studocuCloneReady, pageNum)) && Date.now() < readyBy) await sleep(150);
+    while (!(await evaluate(studocuCloneReady, pageNum))) {
+      if (Date.now() >= readyBy) throw new Error(`Page ${pageNum} images timed out.`);
+      await sleep(150);
+    }
     await sleep(80);
 
     if (wantsContent) {
       await send('Emulation.setEmulatedMedia', { media: '' });
-      const [page] = await evaluate(extractPages, [pageNum], 'sdl-page-');
-      pages.push(page);
+      const batch = await evaluate(extractPages, [pageNum], 'sdl-page-');
+      pages.push(...validatePages(batch, [pageNum]));
     }
     if (wantsPdf) {
-      await evaluate(studocuIsolate, pageNum);
+      if (!(await evaluate(studocuIsolate, pageNum))) throw new Error(`Could not print page ${pageNum}.`);
       pdfPages.push(await printPage(size));
     }
     await evaluate(studocuRemoveClone, pageNum);

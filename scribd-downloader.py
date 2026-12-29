@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import contextmanager
 from io import BytesIO
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -1916,13 +1917,43 @@ def render_text(pages):
     return "\n\n".join(parts).rstrip() + "\n"
 
 
+@contextmanager
+def staged_output(filename):
+    """Stage files on the destination filesystem and clean up on failure."""
+    filename = os.path.abspath(filename)
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(filename), prefix=".export-") as folder:
+        staged = os.path.join(folder, "output.part")
+        yield staged
+
+
+def publish_output(staged, filename):
+    """Reserve a name exclusively, including when two downloads finish together."""
+    filename = os.path.abspath(filename)
+    stem, suffix = os.path.splitext(filename)
+    candidate = filename
+    index = 0
+    while True:
+        try:
+            with open(candidate, "xb"):
+                pass
+        except FileExistsError:
+            index += 1
+            candidate = f"{stem} ({index}){suffix}"
+            continue
+        try:
+            os.replace(staged, candidate)
+        except OSError:
+            os.unlink(candidate)
+            raise
+        return candidate
+
+
 def write_text_file(pages, filename):
-    """Write extracted pages as UTF-8 plain text (atomically)."""
-    temp_name = f"{filename}.part"
-    with open(temp_name, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(render_text(pages))
-    os.replace(temp_name, filename)
-    return os.path.abspath(filename)
+    """Write extracted pages as UTF-8 plain text."""
+    with staged_output(filename) as staged:
+        with open(staged, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(render_text(pages))
+        return publish_output(staged, filename)
 
 
 def fetch_image_bytes(src, timeout_seconds=30):
@@ -2432,9 +2463,9 @@ def write_docx_file(pages, filename, image_fetcher=fetch_image_bytes):
             except Exception:  # unsupported image format
                 failed["images"] += 1
 
-    temp_name = f"{filename}.part"
-    document.save(temp_name)
-    os.replace(temp_name, filename)
+    with staged_output(filename) as staged:
+        document.save(staged)
+        filename = publish_output(staged, filename)
 
     if failed["images"]:
         print(f"  Warning: {failed['images']} image(s) could not be added to the DOCX.")
@@ -2461,7 +2492,7 @@ def export_single_page(driver, index, page_count, spool_dir):
             )
         );
 
-        const target = pages[targetIndex];
+        const target = document.getElementById(`outer_page_${targetIndex + 1}`);
 
         if (!target) {
             return null;
@@ -2610,7 +2641,7 @@ def export_single_page(driver, index, page_count, spool_dir):
 
     if not page_info:
         print(
-            f"  Skipping page "
+            f"  Cannot print page "
             f"{index + 1}: element missing"
         )
         return None
@@ -2620,7 +2651,7 @@ def export_single_page(driver, index, page_count, spool_dir):
 
     if width_px <= 0 or height_px <= 0:
         print(
-            f"  Skipping page {index + 1}: "
+            f"  Cannot print page {index + 1}: "
             f"invalid geometry "
             f"{width_px}x{height_px}"
         )
@@ -2695,6 +2726,7 @@ def save_pdf_pages_individually(
     timeout_seconds=DEFAULT_CDP_TIMEOUT_SECONDS,
     write_pdf=True,
     on_batch_loaded=None,
+    expected_pages=None,
 ):
     """
     Walk the document in bounded batches: load, (print), release.
@@ -2723,6 +2755,8 @@ def save_pdf_pages_individually(
         """
     )
 
+    if expected_pages is not None and page_count != expected_pages:
+        raise RuntimeError(f"Page count changed from {expected_pages} to {page_count}.")
     if page_count <= 0:
         raise RuntimeError(
             "No .outer_page elements found."
@@ -2761,14 +2795,15 @@ def save_pdf_pages_individually(
                     on_batch_loaded(batch_page_numbers)
 
             if write_pdf:
-                page_path = export_single_page(
-                    driver,
-                    index,
-                    page_count,
-                    spool.name,
-                )
-                if page_path:
-                    page_files.append(page_path)
+                for attempt in range(4):
+                    if attempt:
+                        time.sleep(0.25 * attempt)
+                    page_path = export_single_page(driver, index, page_count, spool.name)
+                    if page_path:
+                        page_files.append(page_path)
+                        break
+                else:
+                    raise RuntimeError(f"Page {index + 1} of {page_count} could not be printed.")
 
             is_batch_end = (
                 (index + 1) % DEFAULT_EXPORT_BATCH_SIZE == 0
@@ -2793,16 +2828,18 @@ def save_pdf_pages_individually(
             f"Merging {len(page_files)} "
             "disk-spooled PDF pages..."
         )
-        temp_name = f"{filename}.part"
-        writer = PdfWriter()
-        try:
-            for page_path in page_files:
-                writer.append(page_path)
-            with open(temp_name, "wb") as output_handle:
-                writer.write(output_handle)
-        finally:
-            writer.close()
-        os.replace(temp_name, filename)
+        with staged_output(filename) as staged:
+            writer = PdfWriter()
+            try:
+                for page_path in page_files:
+                    writer.append(page_path)
+                if len(writer.pages) != page_count:
+                    raise RuntimeError(f"Expected {page_count} PDF pages, got {len(writer.pages)}.")
+                with open(staged, "wb") as output_handle:
+                    writer.write(output_handle)
+            finally:
+                writer.close()
+            filename = publish_output(staged, filename)
 
     finally:
         spool.cleanup()
@@ -2865,7 +2902,12 @@ def plan_downloads(urls):
 
         base_name = get_base_name_from_url(url)
         if base_name.lower() in used_names:
-            base_name = f"{base_name}-{info['doc_id']}"
+            stem = f"{base_name}-{info['doc_id']}"
+            base_name = stem
+            index = 1
+            while base_name.lower() in used_names:
+                base_name = f"{stem}-{index}"
+                index += 1
         used_names.add(base_name.lower())
 
         jobs.append({"url": url, "info": info, "base_name": base_name})
@@ -3023,14 +3065,19 @@ def download_document(job, formats, output_dir):
             )
 
             def collect_batch(page_numbers):
-                extracted_pages.extend(
-                    extract_page_content(driver, page_numbers)
-                )
+                batch = extract_page_content(driver, page_numbers)
+                for i, number in enumerate(page_numbers):
+                    page = batch[i] if i < len(batch) else None
+                    if (not page or page["pageNum"] != number
+                            or page["width"] <= 0 or page["height"] <= 0):
+                        raise RuntimeError(f"Could not read page {number}.")
+                extracted_pages.extend(batch)
 
             saved_path = save_pdf_pages_individually(
                 driver,
                 output_paths.get("pdf", ""),
                 write_pdf="pdf" in output_paths,
+                expected_pages=total_pages,
                 on_batch_loaded=collect_batch if wants_content else None,
             )
 

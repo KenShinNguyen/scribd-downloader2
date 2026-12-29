@@ -4,6 +4,8 @@
 // ...). Job state lives in chrome.storage.session, so any open popup updates
 // itself by listening for storage changes.
 
+import { waitForDownload } from './lib/download.js';
+import { pendingFormats, saveOutputs } from './lib/outputs.js';
 import { buildDocx } from './lib/docx.js';
 import { CancelledError, exportDocument } from './lib/engine.js';
 import { createImageLoader } from './lib/images.js';
@@ -22,7 +24,7 @@ const ACTIVE = new Set(['queued', 'running']);
 let jobs = [];
 let running = false;
 let loaded = null;
-const cancelled = new Set();
+let activeController = null;
 
 // ---------------------------------------------------------------- state
 
@@ -63,8 +65,8 @@ function updateBadge() {
 
 function notifyTab(job) {
   if (job.sourceTabId === undefined || job.sourceTabId === null) return;
-  const { id, status, page, total, error, step } = job;
-  chrome.tabs.sendMessage(job.sourceTabId, { type: 'job-update', job: { id, status, page, total, error, step } }).catch(() => {});
+  const { id, status, page, total, error, step, warning } = job;
+  chrome.tabs.sendMessage(job.sourceTabId, { type: 'job-update', job: { id, status, page, total, error, step, warning } }).catch(() => {});
 }
 
 let lastSave = 0;
@@ -89,40 +91,23 @@ async function ensureOffscreen() {
   });
 }
 
-function waitForDownload(downloadId) {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => finish(resolve), 120_000);
-    const finish = (settle, value) => {
-      clearTimeout(timeout);
-      chrome.downloads.onChanged.removeListener(listener);
-      settle(value);
-    };
-    const listener = (delta) => {
-      if (delta.id !== downloadId || !delta.state) return;
-      if (delta.state.current === 'complete') finish(resolve);
-      if (delta.state.current === 'interrupted') {
-        finish(reject, new Error(`Chrome could not save the file (${delta.error?.current || 'interrupted'}).`));
-      }
-    };
-    chrome.downloads.onChanged.addListener(listener);
-  });
-}
-
 /** Save bytes to the Downloads folder. Returns Chrome's download id. */
-async function saveFile(bytes, filename, mime) {
+async function saveFile(bytes, filename, mime, signal) {
+  signal.throwIfAborted();
   const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   await putBlob(key, new Blob([bytes], { type: mime }));
   await ensureOffscreen();
   try {
     const created = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'create-url', key });
     if (!created?.url) throw new Error(created?.error || 'Could not prepare the file.');
+    signal.throwIfAborted();
     const downloadId = await chrome.downloads.download({
       url: created.url,
       filename,
       conflictAction: 'uniquify',
       saveAs: false,
     });
-    await waitForDownload(downloadId);
+    await waitForDownload(downloadId, signal);
     return downloadId;
   } finally {
     await chrome.runtime.sendMessage({ target: 'offscreen', type: 'release-url', key }).catch(() => {});
@@ -131,46 +116,44 @@ async function saveFile(bytes, filename, mime) {
 
 // ---------------------------------------------------------------- queue
 
-async function runJob(job) {
+async function runJob(job, signal) {
   await update(job, { status: 'running', step: 'Opening document', page: 0, total: 0, error: '' }, { force: true });
 
-  const result = await exportDocument(job, {
-    isCancelled: () => cancelled.has(job.id),
+  const result = await exportDocument({ ...job, formats: pendingFormats(job) }, {
+    signal,
+    isCancelled: () => signal.aborted,
     onProgress: (progress) => {
       update(job, progress);
     },
   });
 
-  const files = [];
-  if (result.pdf) {
-    await update(job, { step: 'Saving PDF' }, { force: true });
-    files.push({ format: 'pdf', downloadId: await saveFile(result.pdf, `${job.name}.pdf`, MIME.pdf) });
-  }
-  if (job.formats.includes('txt')) {
-    await update(job, { step: 'Saving text' }, { force: true });
-    const text = new TextEncoder().encode(renderText(result.pages));
-    files.push({ format: 'txt', downloadId: await saveFile(text, `${job.name}.txt`, MIME.txt) });
-  }
   const notes = [];
   if (result.lockedPages) {
-    notes.push(
-      `${result.lockedPages} of ${result.totalPages} pages are locked on Studocu (Premium) and were not saved`
-    );
+    notes.push(`${result.lockedPages} of ${result.totalPages} pages were restricted on Studocu and omitted`);
   }
-  if (job.formats.includes('docx')) {
-    await update(job, { step: 'Building Word file' }, { force: true });
-    const loadImage = createImageLoader();
-    // Download the document's images several at a time before building.
-    await loadImage.preload(result.pages.flatMap((page) => page.images.map((image) => image.src)));
-    const { bytes, failedImages } = await buildDocx(result.pages, { loadImage });
-    if (failedImages) notes.push(`${failedImages} image${failedImages === 1 ? '' : 's'} could not be added to the Word file`);
-    await update(job, { step: 'Saving Word file' }, { force: true });
-    files.push({ format: 'docx', downloadId: await saveFile(bytes, `${job.name}.docx`, MIME.docx) });
+  async function saveOne(format) {
+    let bytes;
+    if (format === 'pdf') {
+      bytes = result.pdf;
+    } else if (format === 'txt') {
+      bytes = new TextEncoder().encode(renderText(result.pages));
+    } else {
+      await update(job, { step: 'Building Word file' }, { force: true });
+      const loadImage = createImageLoader(signal);
+      await loadImage.preload(result.pages.flatMap((page) => page.images.map((image) => image.src)));
+      const docx = await buildDocx(result.pages, { loadImage, signal });
+      if (docx.failedImages) notes.push(`${docx.failedImages} image(s) could not be added to Word`);
+      bytes = docx.bytes;
+    }
+    if (!bytes) throw new Error('Missing file data.');
+    await update(job, { step: `Saving ${format.toUpperCase()}` }, { force: true });
+    return saveFile(bytes, `${job.name}.${format}`, MIME[format], signal);
   }
-
+  await saveOutputs(job, saveOne, save, signal);
   await update(
     job,
-    { status: 'done', step: '', page: result.pageCount, total: result.pageCount, files, warning: notes.join('. ') },
+    { status: notes.length ? 'partial' : 'done', step: '', page: result.pageCount,
+      total: result.totalPages, warning: notes.join('. ') },
     { force: true }
   );
 }
@@ -182,10 +165,11 @@ async function pump() {
     for (;;) {
       const job = jobs.find((candidate) => candidate.status === 'queued');
       if (!job) break;
+      activeController = new AbortController();
       try {
-        await runJob(job);
+        await runJob(job, activeController.signal);
       } catch (error) {
-        const wasCancelled = error instanceof CancelledError || cancelled.has(job.id);
+        const wasCancelled = error instanceof CancelledError || activeController.signal.aborted;
         await update(
           job,
           wasCancelled
@@ -194,7 +178,7 @@ async function pump() {
           { force: true }
         );
       }
-      cancelled.delete(job.id);
+      activeController = null;
     }
   } finally {
     running = false;
@@ -253,7 +237,7 @@ async function handle(message, sender) {
     }
     case 'cancel': {
       const job = jobs.find((candidate) => candidate.id === message.id);
-      if (job?.status === 'running') cancelled.add(job.id);
+      if (job?.status === 'running') activeController?.abort(new CancelledError());
       else if (job?.status === 'queued') Object.assign(job, { status: 'cancelled' });
       await save();
       return { ok: true };
@@ -261,7 +245,8 @@ async function handle(message, sender) {
     case 'retry': {
       const job = jobs.find((candidate) => candidate.id === message.id);
       if (job && !ACTIVE.has(job.status)) {
-        Object.assign(job, { status: 'queued', error: '', warning: '', page: 0, total: 0, files: [] });
+        if (!pendingFormats(job).length) job.files = [];
+        Object.assign(job, { status: 'queued', error: '', warning: '', page: 0, total: 0 });
         await save();
         pump();
       }

@@ -99,7 +99,7 @@ The rest of this page documents the Python program, which supports Scribd only.
 - **Auto filename** - Files named after the document URL automatically (safe on Windows, macOS and Linux)
 - **Clear errors** - If Scribd shows no pages, the script says why (bot check, blocked IP, deleted document, wrong password) and saves a screenshot
 - **No login required** - Works without Scribd account
-- **Tested** - 121 offline unit tests plus a live end-to-end test (see [Testing](#testing))
+- **Tested** - Offline unit tests plus a live end-to-end test (see [Testing](#testing))
 
 ---
 
@@ -111,12 +111,20 @@ The rest of this page documents the Python program, which supports Scribd only.
 
 ---
 
+## Export integrity (1.2.1)
+
+The CLI preserves existing PDF, TXT and DOCX files by adding a numeric suffix
+such as `Report (1).pdf`. Use the final path printed after saving. A missing
+or unmeasurable Scribd page gets up to three more print attempts. If a page
+still fails or the merged sheet count is wrong, the script reports an error
+and does not publish the incomplete PDF.
+
 ## Installation
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/fullstackusama/scribd-downloader.git
-   cd scribd-downloader
+   git clone https://github.com/KenShinNguyen/scribd-downloader2.git
+   cd scribd-downloader2
    ```
 
 2. **Install dependencies**
@@ -366,7 +374,7 @@ Useful variables:
 
 The project has two kinds of tests:
 
-- **Unit tests** (121) run offline in under a second. No Chrome, no internet: Selenium, the network and image downloads are replaced by small fakes.
+- **Unit tests** run offline. No Chrome, no internet: Selenium, the network and image downloads are replaced by small fakes.
 - **End-to-end test** (1) downloads real documents from scribd.com in every format. It needs Chrome and internet, so it is skipped unless you turn it on.
 
 ### Run the tests
@@ -388,6 +396,7 @@ On Windows PowerShell, use `$env:SCRIBD_E2E="1"; python -m pytest -m e2e -v`. To
 | Test file | Tests | What it checks |
 |-----------|------:|----------------|
 | `tests/test_urls.py` | 36 | Accepts `www`, locale (`de.`/`es.`/`fr.`), no-`www`, no-scheme, `http`, uppercase, no-title, `/doc/` and `/embeds/` links. Rejects lookalike domains (`notscribd.com`, `evil-scribd.com`, `scribd.com.evil.com`) and non-document pages. Keeps and URL-encodes `secret_password`, redacts it in output. Safe filenames. |
+| `tests/test_integrity.py` | 6 | Concurrent saves, collisions, cleanup, retries and PDF sheet counts. |
 | `tests/test_cli.py` | 10 | Format parsing, default arguments match the old behaviour, links from arguments / files / stdin / prompt, duplicate removal, name clashes, bulk run continues after a failure with the right summary and exit code. |
 | `tests/test_diagnostics.py` | 13 | Waits until the page count is stable, survives script errors while loading, times out cleanly. Recognises Cloudflare checks, blocked access, missing documents (Scribd's real "Document Not Found" text), bad `secret_password`, private documents and login walls. Saves debug screenshot + HTML and never prints the password. |
 | `tests/test_layout.py` | 34 | Rebuilding text from positioned HTML: joining runs, spaces vs punctuation, non-breaking spaces, bullets drawn in tiny fonts or as tiny sprite images, column gaps to tabs, wrapped lines, hyphenation, list items, bold lead-ins, headings, centring, styles, reading order of text and images, colour parsing. |
@@ -396,7 +405,7 @@ On Windows PowerShell, use `$env:SCRIBD_E2E="1"; python -m pytest -m e2e -v`. To
 | `tests/test_page_fit.py` | 11 | Keeping Word pages identical to Scribd pages: repeating footers detected (one-off text near the bottom is not) and written to the real Word footer, table-of-contents dot leaders as dotted right tabs, line widths including spaces between runs, condensing (never stretching) wider substitute fonts, run properties in the order Word requires, side-by-side images and rules floating, rules anchored under their text, Private Use Area bullets. |
 | `tests/test_e2e.py` | 1 | Bulk download of real documents from a links file with `--format all`: a `de.scribd.com` link (8 pages) and a no-`www`, no-scheme link (2 pages, columns and bullets). Checks PDF page count, one TXT page marker per PDF page, and real text in TXT and DOCX. |
 
-### Latest results
+### Previous Windows benchmark
 
 Run on Windows 11, Python 3.14, Chrome 156, Selenium 4.51:
 

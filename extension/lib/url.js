@@ -185,7 +185,12 @@ export function planDownloads(urls, reserved = {}) {
     seenIds.add(info.key);
 
     let baseName = baseNameFromUrl(url);
-    if (usedNames.has(baseName.toLowerCase())) baseName = `${baseName}-${info.docId}`;
+    if (usedNames.has(baseName.toLowerCase())) {
+      const stem = `${baseName}-${info.docId}`;
+      baseName = stem;
+      let i = 1;
+      while (usedNames.has(baseName.toLowerCase())) baseName = `${stem}-${i++}`;
+    }
     usedNames.add(baseName.toLowerCase());
     jobs.push({ url, info, baseName });
   }

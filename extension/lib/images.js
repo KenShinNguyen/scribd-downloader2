@@ -4,8 +4,8 @@
 
 const CONCURRENCY = 6;
 
-async function fetchBytes(src) {
-  const response = await fetch(src, { credentials: 'omit', referrer: 'https://www.scribd.com/' });
+async function fetchBytes(src, signal) {
+  const response = await fetch(src, { signal, credentials: 'omit', referrer: 'https://www.scribd.com/' });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
 }
@@ -42,11 +42,11 @@ async function reencode(data, crop, type) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-export function createImageLoader() {
+export function createImageLoader(signal) {
   const raw = new Map(); // src -> Promise<Uint8Array>
 
   const get = (src) => {
-    if (!raw.has(src)) raw.set(src, fetchBytes(src));
+    if (!raw.has(src)) raw.set(src, fetchBytes(src, signal));
     return raw.get(src);
   };
 
@@ -66,6 +66,7 @@ export function createImageLoader() {
     const queue = [...new Set(sources.filter(Boolean))];
     const workers = Array.from({ length: CONCURRENCY }, async () => {
       while (queue.length) {
+        signal?.throwIfAborted();
         const src = queue.shift();
         await get(src).catch(() => {});
       }
