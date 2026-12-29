@@ -59,6 +59,9 @@ def test_bulk_download_all_formats(tmp_path):
         assert text.count("===== Page ") == len(pdf.pages)
         assert len(text.split()) > 50
 
+        markdown = (base.with_suffix(".md")).read_text(encoding="utf-8")
+        assert markdown.count("<!-- Page ") == len(pdf.pages)
+
         document = Document(f"{base}.docx")
         docx_words = sum(len(p.text.split()) for p in document.paragraphs)
         assert docx_words > 50

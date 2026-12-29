@@ -6,7 +6,7 @@ from dataclasses import dataclass, fields
 
 DEFAULT_PAPER_WIDTH_INCHES = 7.25
 DEFAULT_PAPER_HEIGHT_INCHES = 10.5
-SUPPORTED_FORMATS = ("pdf", "txt", "docx")
+SUPPORTED_FORMATS = ("pdf", "txt", "docx", "md")
 
 
 def _boolean(value):
@@ -28,6 +28,9 @@ class Settings:
     export_batch_size: int = 8
     print_retries: int = 3
     headless: bool = True
+    editable_word: bool = False
+    metadata: bool = False
+    toc: bool = False
 
     def __post_init__(self):
         for item in fields(self):

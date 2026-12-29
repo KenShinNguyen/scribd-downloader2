@@ -15,7 +15,7 @@ C = "https://www.scribd.com/document/333/Other"
 def test_parse_formats(sd):
     assert sd.parse_formats("pdf") == ("pdf",)
     assert sd.parse_formats(" DOCX , pdf,docx ") == ("docx", "pdf")
-    assert sd.parse_formats("all") == ("pdf", "txt", "docx")
+    assert sd.parse_formats("all") == ("pdf", "txt", "docx", "md")
     with pytest.raises(argparse.ArgumentTypeError):
         sd.parse_formats("epub")
     with pytest.raises(argparse.ArgumentTypeError):

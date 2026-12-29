@@ -38,7 +38,7 @@
 
 ## Two ways to use it
 
-Both give the same files: PDF, Word (DOCX) and Text, single or bulk downloads, any Scribd link, no login. The Chrome extension also downloads **Studocu** documents.
+Both versions export PDF, Word (DOCX) and plain text. Python also exports **Markdown** and optional JSON metadata. The Chrome extension also supports **Studocu** documents.
 
 | | Chrome extension | Python program |
 |---|---|---|
@@ -137,7 +137,7 @@ and does not publish the incomplete PDF.
 
 ---
 
-### Python package (1.4.0)
+### Python package (1.5.0)
 
 Keep the `scribd_downloader/` directory beside `scribd-downloader.py` when
 running from a checkout. Copying just the script is no longer sufficient.
@@ -212,7 +212,7 @@ python scribd-downloader.py --file links.txt --format all
 |--------|-------------|
 | `URL ...` | One or more Scribd links. If none are given (and no `--file`), you are prompted. |
 | `-f`, `--file PATH` | Text file with links, one per line. `-` reads from standard input. Can be repeated. |
-| `--format FORMATS` | Comma-separated: `pdf`, `txt`, `docx`, or `all`. Default: `pdf`. |
+| `--format FORMATS` | Choose `pdf`, `txt`, `docx`, `md` (or `markdown`), or a comma-separated list. The default is `pdf`. As of 1.5.0, `all` includes Markdown. |
 | `-o`, `--output-dir DIR` | Folder for the output files (created if missing). Default: current folder. |
 
 Bulk downloads run one document at a time (each Chrome instance can use 1.5-2.5 GB on large documents):
@@ -225,11 +225,35 @@ Bulk downloads run one document at a time (each Chrome instance can use 1.5-2.5 
 
 ## Export Formats
 
+### Markdown, editable Word and quality checks (Python 1.5.0)
+
+```bash
+python scribd-downloader.py --file links.txt --format all --editable-word --toc --metadata -o exports
+python -m scribd_downloader --file links.txt --format md --toc
+```
+
+- **Markdown** includes source page markers such as `<!-- Page 3 -->`, inferred headings, bullets, emphasis and pipe tables. Standalone figures get placeholders. Markdown does not fetch or embed image assets.
+- **`--toc`** links to detected Markdown headings using unique IDs even for repeated titles. It requires a viewer that preserves HTML anchors. Without headings the outline is omitted.
+- **`--editable-word`** creates Word heading styles, bulleted paragraphs, inline pictures and native tables. Text can reflow, so page counts can change. Omit this switch to keep the original Word layout mode.
+- **`--metadata`** adds a UTF-8 JSON file per document. It records the document ID, URL-derived name, canonical source without query parameters, page count, timestamp, version and actual filenames and sizes. It omits passwords, local paths and document text. The file still identifies the document.
+- Text, Markdown and both Word modes use Unicode NFC for Vietnamese and other combining characters. No OCR is performed.
+
+Table detection groups adjacent rows with aligned columns on one page. It needs at least three rows, or two when the first row is bold. Complex tables with merged cells, wrapped text, missing values or grid lines can require manual correction. Ambiguous columns stay as text.
+
+### Reading the Markdown report
+
+When exporting Markdown with `--metadata`, check `markdown_quality.status` and the per-page `issues` in JSON. The reference is the text extracted by pypdf from the PDF exported in the same run. Without PDF, the viewer layout provides a less independent check. The report flags empty text, replacement characters, changes in number sequence, missing common Vietnamese or English negations, page order issues and word overlap below 95%. Overlap counts matching occurrences and ignores word order. Review warnings against the source. An `ok` result only means these checks found no issues.
+
+The linked outline follows the [OpenDataLoader fork's Markdown checker](https://github.com/KenShinNguyen/opendataloader-pdf/blob/451b7e591406af0ebe7d21d5addb469ad57a63cd/scripts/check-markdown-quality.py). Page review draws on its [Books workflow](https://github.com/KenShinNguyen/opendataloader-pdf/blob/451b7e591406af0ebe7d21d5addb469ad57a63cd/scripts/books/README.md). Neither Java nor the OpenDataLoader package is required.
+
+### Format comparison
+
 | Format | How it is made | Best for |
 |--------|----------------|----------|
 | **PDF** | Chrome prints each Scribd page exactly as displayed | A faithful copy of the document |
+| **Markdown** | UTF-8 text with source page markers and inferred structure | Reading, search and indexing |
 | **TXT** | Text read from Scribd's page HTML, rebuilt into lines and paragraphs, with `===== Page N =====` markers | Searching, copying, feeding into other tools |
-| **DOCX** | Same text, written to Word with the original fonts, sizes, colours, bold/italic, letter spacing, indents (including hanging indents for bullets), right-aligned columns (tab stops), lists and cropped images. One Word page per Scribd page, with the same paper size, margins, line heights and gaps, so the page count matches the original | Editing the document |
+| **DOCX (default layout)** | Same text, written to Word with the original fonts, sizes, colours, bold/italic, letter spacing, indents (including hanging indents for bullets), right-aligned columns (tab stops), lists and cropped images. One Word page per Scribd page, with the same paper size, margins, line heights and gaps, so the page count matches the original | Editing the document |
 
 Scribd renders every page as HTML: each piece of text is a positioned element carrying the uploaded document's font, size and colour, and figures are `<img>` tags (often one image reused as a sprite with a CSS clip). The TXT and DOCX exports read that HTML directly instead of converting the PDF, so the text is exact rather than OCR'd or guessed from a PDF.
 
@@ -395,6 +419,9 @@ one automatically and now reports an error.
 | `--ready-timeout` | `SCRIBD_DOCUMENT_READY_TIMEOUT` | 30 | Seconds for viewer startup, minimum 1 |
 | `--cdp-timeout` | `SCRIBD_CDP_TIMEOUT` | 600 | Seconds per print command, minimum 1 |
 | `--print-retries` | `SCRIBD_PRINT_RETRIES` | 3 | Extra attempts for a missing or unmeasurable page, 0 disables retries |
+| `--editable-word` / `--no-editable-word` | `SCRIBD_EDITABLE_WORD` | 0 | Reflowable Word output when DOCX is requested |
+| `--toc` / `--no-toc` | `SCRIBD_TOC` | 0 | Linked Markdown outline |
+| `--metadata` / `--no-metadata` | `SCRIBD_METADATA` | 0 | JSON manifest and Markdown checks |
 | `--headless` / `--no-headless` | `SCRIBD_HEADLESS` | 1 | Use 1/0, yes/no, on/off or true/false |
 
 ```bash
@@ -410,15 +437,18 @@ python -m scribd_downloader --file links.txt --batch-size 4 --format all
 | `pipeline.py` | One document per browser session and cleanup |
 | `browser.py`, `diagnostics.py`, `printing.py` | Chrome setup, viewer readiness, page loading and print styles |
 | `extraction.py`, `layout.py`, `images.py` | Read page geometry, reconstruct paragraphs and process images |
+| `structure.py`, `markdown.py`, `editable.py` | Detect structured blocks for Markdown and editable Word |
+| `metadata.py`, `quality.py` | Record output files and flag pages needing review |
 | `pdf.py`, `text.py`, `word.py`, `output.py` | Build each requested format and save without overwriting existing files |
 
 ---
 
 ## Testing
 
-The project has two kinds of tests:
+The project has three kinds of tests.
 
 - **Unit tests** run offline. No Chrome, no internet: Selenium, the network and image downloads are replaced by small fakes.
+- **Local browser test** uses a three-page Vietnamese fixture when Chrome and ChromeDriver are installed. It does not contact Scribd.
 - **End-to-end test** (1) downloads real documents from scribd.com in every format. It needs Chrome and internet, so it is skipped unless you turn it on.
 
 ### Run the tests
@@ -448,6 +478,8 @@ On Windows PowerShell, use `$env:SCRIBD_E2E="1"; python -m pytest -m e2e -v`. To
 | `tests/test_export_files.py` | 6 | TXT output exactly. DOCX keeps fonts, sizes, bold/italic, colours, centring, right-aligned tab stops, enlarged bullets, one section per page size (portrait/landscape), cropped sprite images. DOCX is still written when images fail to download or are invalid. |
 | `tests/test_fidelity.py` | 9 | Hidden text under JPEG/PNG patches in edited PDFs (and kept for full-page scans and text inside boxes), fill-in blanks drawn as images, boxes placed behind text, letter spacing only for real spaced-out text. Word layout: one section per Scribd page, margins from the text area, exact line heights, hanging indents, wrapping inside boxes, floating "behind text" pictures anchored to their paragraph. |
 | `tests/test_page_fit.py` | 11 | Keeping Word pages identical to Scribd pages: repeating footers detected (one-off text near the bottom is not) and written to the real Word footer, table-of-contents dot leaders as dotted right tabs, line widths including spaces between runs, condensing (never stretching) wider substitute fonts, run properties in the order Word requires, side-by-side images and rules floating, rules anchored under their text, Private Use Area bullets. |
+| `tests/test_structured_export.py` | 15 | Tables, headings, Unicode, metadata privacy, linked outlines and quality warnings. |
+| `tests/test_local_browser.py` | 1 | Local Chromium export across two batches, including Word table shape and reading order. |
 | `tests/test_e2e.py` | 1 | Bulk download of real documents from a links file with `--format all`: a `de.scribd.com` link (8 pages) and a no-`www`, no-scheme link (2 pages, columns and bullets). Checks PDF page count, one TXT page marker per PDF page, and real text in TXT and DOCX. |
 
 ### Previous Windows benchmark

@@ -8,9 +8,13 @@ from selenium import webdriver
 from .browser import build_chrome_options, hide_cookie_dialogs
 from .config import Settings
 from .diagnostics import diagnose_load_failure, wait_for_document_ready
+from .editable import write_editable_docx
 from .extraction import extract_page_content
+from .markdown import write_markdown_file
+from .metadata import write_metadata
 from .pdf import save_pdf_pages_individually
 from .printing import inject_print_styles, prepare_document_for_print
+from .quality import markdown_quality
 from .text import write_text_file
 from .urls import redact_url
 from .word import write_docx_file
@@ -37,7 +41,7 @@ def download_document(job, formats, output_dir, *, settings=None):
 
     saved = {}
     extracted_pages = []
-    wants_content = any(fmt in output_paths for fmt in ("txt", "docx"))
+    wants_content = any(fmt in output_paths for fmt in ("txt", "docx", "md"))
 
     with tempfile.TemporaryDirectory(
         prefix="scribd-chrome-profile-"
@@ -139,9 +143,24 @@ def download_document(job, formats, output_dir, *, settings=None):
         saved["txt"] = write_text_file(extracted_pages, output_paths["txt"])
         print(f"TXT saved successfully to: {saved['txt']}")
 
+    if "md" in output_paths:
+        saved["md"] = write_markdown_file(extracted_pages, output_paths["md"], toc=settings.toc)
+        print(f"Markdown saved successfully to: {saved['md']}")
+
     if "docx" in output_paths:
         print("Building DOCX (downloading page images)...")
-        saved["docx"] = write_docx_file(extracted_pages, output_paths["docx"])
+        writer = write_editable_docx if settings.editable_word else write_docx_file
+        saved["docx"] = writer(extracted_pages, output_paths["docx"])
         print(f"DOCX saved successfully to: {saved['docx']}")
+
+    if settings.metadata:
+        filename = os.path.join(output_dir, f"{job['base_name']}.json")
+        quality = None
+        if "md" in saved:
+            quality = markdown_quality(extracted_pages, saved["md"], saved.get("pdf"))
+            if quality["status"] == "review":
+                print("  Warning: review the Markdown quality findings in the JSON file.")
+        saved["json"] = write_metadata(job, total_pages, saved, filename, quality=quality)
+        print(f"Metadata saved successfully to: {saved['json']}")
 
     return saved

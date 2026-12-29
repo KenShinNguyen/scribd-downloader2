@@ -1,7 +1,7 @@
 """Render reconstructed pages as UTF-8 text."""
 
 from .layout import layout_page, paragraph_text
-from .output import publish_output, staged_output
+from .output import write_utf8
 
 
 def render_text(pages):
@@ -20,7 +20,4 @@ def render_text(pages):
 
 def write_text_file(pages, filename):
     """Write extracted pages as UTF-8 plain text."""
-    with staged_output(filename) as staged:
-        with open(staged, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(render_text(pages))
-        return publish_output(staged, filename)
+    return write_utf8(render_text(pages), filename)

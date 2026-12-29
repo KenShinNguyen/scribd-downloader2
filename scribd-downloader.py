@@ -22,6 +22,8 @@ from scribd_downloader.diagnostics import (
     diagnose_load_failure,
     wait_for_document_ready,
 )
+from scribd_downloader.editable import write_editable_docx
+from scribd_downloader.markdown import render_markdown, write_markdown_file
 from scribd_downloader.extraction import extract_page_content
 from scribd_downloader.images import apply_picture_crop, crop_image_data, fetch_image_bytes
 from scribd_downloader.layout import (

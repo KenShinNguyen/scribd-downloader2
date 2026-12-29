@@ -1,6 +1,7 @@
 """Reconstruct lines, paragraphs and images from page geometry."""
 
 import re
+import unicodedata
 from urllib.parse import urlparse
 
 
@@ -99,6 +100,16 @@ def build_lines(runs):
 
         for run in line_runs:
             text = run["text"]
+            # A Vietnamese tone mark may be positioned in a separate span.
+            # Compose it with the preceding base letter before spacing or styling.
+            if segments and unicodedata.combining(text[0]):
+                end = 0
+                while end < len(text) and unicodedata.combining(text[end]):
+                    end += 1
+                segments[-1]["text"] += text[:end]
+                text = text[end:]
+                if not text:
+                    continue
             if previous is not None and segments:
                 gap = run["x"] - (previous["x"] + float(previous.get("w") or 0))
                 size = min(run["size"], previous["size"])
@@ -138,6 +149,8 @@ def build_lines(runs):
             if run["text"].strip():
                 previous_visible = run
 
+        for segment in segments:
+            segment["text"] = unicodedata.normalize("NFC", segment["text"])
         if segments:
             segments[0]["text"] = segments[0]["text"].lstrip()
             segments[-1]["text"] = segments[-1]["text"].rstrip()
