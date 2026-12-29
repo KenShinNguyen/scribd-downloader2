@@ -116,6 +116,10 @@
         'busy',
         job.step === 'Downloading pages' ? percent : 0
       );
+    } else if (job.status === 'partial') {
+      busy = false;
+      jobId = null;
+      show(`Saved with warnings: ${job.warning}`, 'error');
     } else if (job.status === 'done') {
       busy = false;
       jobId = null;

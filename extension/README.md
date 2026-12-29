@@ -109,9 +109,9 @@ cd extension
 npm test
 ```
 
-30 tests cover link parsing (including presentation, book and Studocu links), bulk planning, error explanations, the layout engine, the ZIP writer and the Word writer.
+Offline tests cover download confirmation, cancellation, page integrity, format retries, link parsing (including presentation, book and Studocu links), bulk planning, error explanations, the layout engine, the ZIP writer and the Word writer.
 
-Checked against the Python downloader, with the extension loaded in real Chrome:
+Previous comparison with the Python downloader in Chrome:
 
 | Check | Result |
 |-------|--------|
@@ -140,6 +140,13 @@ Also:
 - Keep Chrome open until a download finishes. Closing the browser, or the background tab, stops it.
 
 ## Changelog
+
+**1.2.1**
+
+- Confirm each file through Chrome Downloads. A save still pending after two minutes is cancelled and reported as a timeout.
+- Retry a missing Scribd print target up to three times, then stop with the page number. Check PDF sheet counts before saving.
+- Report restricted Studocu pages separately from missing elements, slow loads and rendering errors. Partial saves show a warning.
+- Keep confirmed files when a later format fails. Retry only the missing formats. Retrying a partial document with all formats saved starts a fresh export.
 
 **1.2.0**
 

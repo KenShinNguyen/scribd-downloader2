@@ -132,7 +132,7 @@ def test_wider_substitute_font_is_condensed_never_stretched(sd, tmp_path):
     }
     for page, expected in ((wide, "90"), (narrow, None)):
         target = tmp_path / "scale.docx"
-        sd.write_docx_file([page], str(target))
+        target = sd.write_docx_file([page], str(target))
         run_properties = Document(str(target)).paragraphs[0].runs[0]._r.rPr
         scale = run_properties.find(qn("w:w"))
         assert (scale.get(qn("w:val")) if scale is not None else None) == expected
