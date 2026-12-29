@@ -61,6 +61,30 @@ Needs Chrome 120 or newer.
 
 Files are saved to your Downloads folder, named after the document.
 
+## Pause, recovery and local history
+
+Use **Pause** in Downloads to let the next document run. Choose **Resume** to
+reopen the source. Confirmed formats are skipped. Other formats are built
+again, including Word, text and Studocu PDFs.
+
+Turn on **Remember downloads** before starting work to keep the queue across
+browser restarts. It is off by default. Restored items wait for **Resume**.
+The extension keeps document titles, normalized source links, selected formats,
+timestamps, warnings and download IDs in this Chrome profile. It retains up to
+50 finished entries plus unfinished work. Password-bearing Scribd links and
+incognito tasks stay out of this history.
+
+When enabled, printed Scribd PDF sheets are temporarily stored in IndexedDB.
+Resume still loads the viewer and checks the current page. A sheet is reused
+only if its HTML, dimensions, page position, document length and cached bytes
+pass validation. External changes invisible in the HTML may go undetected.
+If storage is full, printing continues without saving new checkpoints.
+
+Completion or cancellation clears temporary sheets. Failed jobs can reuse them
+until removed. **Clear finished** keeps paused jobs. Switching off **Remember
+downloads** removes persistent history and checkpoints while keeping the
+current session and files in Downloads.
+
 ## The "started debugging this browser" bar
 
 While a download runs, Chrome shows a bar saying *"Scribd Downloader started debugging this browser"*. This is expected.
@@ -74,12 +98,13 @@ It follows the same steps as the Python script, using the browser you already ha
 1. Opens the document's embed page in a background tab.
 2. Loads pages in batches of 8, prints each page to exactly one PDF sheet, then frees the batch to keep memory low.
 3. For Word and Text, reads the text and images from Scribd's page HTML and rebuilds lines, paragraphs, lists and columns.
-4. Merges the PDF sheets ([pdf-lib](https://pdf-lib.js.org/), MIT, bundled in `vendor/`), writes the `.docx` directly, and saves the files.
+4. Merges PDF sheets as they arrive ([pdf-lib](https://pdf-lib.js.org/), MIT, bundled in `vendor/`), writes the `.docx` directly, and saves the files.
 
 | Folder / file | What it is |
 |---------------|------------|
 | `manifest.json` | Extension manifest (Manifest V3) |
 | `background.js` | Download queue, saving files |
+| `lib/pdf.js`, `lib/queue.js`, `lib/store.js` | PDF assembly, recovery and local storage |
 | `lib/engine.js` | Runs one document: load, print, extract |
 | `lib/page-scripts.js` | Code that runs inside the Scribd page |
 | `lib/layout.js` | Rebuilds paragraphs and lists (port of the Python layout code) |
@@ -140,6 +165,11 @@ Also:
 - Keep Chrome open until a download finishes. Closing the browser, or the background tab, stops it.
 
 ## Changelog
+
+**1.3.0**
+
+- Append each PDF sheet immediately to reduce peak memory usage.
+- Pause and resume individual downloads. Optionally keep a local queue, history and verified Scribd PDF sheets across restarts.
 
 **1.2.1**
 

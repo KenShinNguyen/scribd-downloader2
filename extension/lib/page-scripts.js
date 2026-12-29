@@ -328,3 +328,13 @@ export function extractPages(pageNumbers, idPrefix = 'outer_page_') {
     return { pageNum, width: base.width, height: base.height, runs, images };
   });
 }
+
+// Check the current viewer before reusing a printed sheet. Never persist
+// the HTML itself. A changed layout or page count invalidates the sheet.
+export async function pageFingerprint(pageNum, total, size) {
+  const page = document.getElementById(`outer_page_${pageNum}`);
+  if (!page || !crypto.subtle) return null;
+  const input = JSON.stringify([total, pageNum, size, page.innerHTML]);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest)).join('.');
+}

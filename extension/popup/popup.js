@@ -3,6 +3,8 @@ import { normalizeFormats, parseDocumentUrl, readLinksFromText, unsupportedReaso
 const REPO_URL = 'https://github.com/themrsami/scribd-downloader';
 const FORMAT_NAMES = { pdf: 'PDF', docx: 'Word', txt: 'Text' };
 const ICONS = {
+  pause: 'M8 5v14M16 5v14',
+  resume: 'M6 4l13 8-13 8z',
   cancel: 'M6 6l12 12M18 6 6 18',
   retry: 'M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4',
   folder: 'M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.2h9A1.5 1.5 0 0 1 21 9.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z',
@@ -28,6 +30,7 @@ const els = {
   queue: $('queue'),
   jobs: $('jobs'),
   clear: $('clear'),
+  remember: $('remember'),
   promo: $('promo'),
   formats: [...document.querySelectorAll('input[name="format"]')],
 };
@@ -125,6 +128,8 @@ function statusText(job) {
     .map((format) => FORMAT_NAMES[format])
     .join(', ');
   switch (job.status) {
+    case 'paused':
+      return `Paused · ${formats}`;
     case 'queued':
       return `Waiting · ${formats}`;
     case 'running':
@@ -160,7 +165,12 @@ function renderJob(job) {
 
   const actions = document.createElement('div');
   actions.className = 'job-actions';
-  if (job.status === 'queued' || job.status === 'running') {
+  if (['queued', 'running', 'paused'].includes(job.status)) {
+    if (job.status === 'paused') {
+      actions.append(iconButton('resume', 'Resume', () => send({ type: 'resume', id: job.id })));
+    } else {
+      actions.append(iconButton('pause', 'Pause', () => send({ type: 'pause', id: job.id })));
+    }
     actions.append(iconButton('cancel', 'Cancel', () => send({ type: 'cancel', id: job.id })));
   } else {
     if (job.files?.length) {
@@ -170,6 +180,10 @@ function renderJob(job) {
       actions.append(iconButton('retry', 'Try again', () => send({ type: 'retry', id: job.id })));
     }
     actions.append(iconButton('remove', 'Remove from list', () => send({ type: 'remove', id: job.id })));
+  }
+  if (job.createdAt && !['running', 'queued'].includes(job.status)) {
+    const time = new Date(job.createdAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+    status.textContent += ` · ${time}`;
   }
   item.append(title, actions, status);
 
@@ -197,7 +211,7 @@ function renderJobs(jobs) {
   jobsCache = jobs || [];
   const list = [...jobsCache].reverse(); // newest first
   els.queue.hidden = !list.length;
-  els.clear.hidden = !list.some((job) => !['queued', 'running'].includes(job.status));
+  els.clear.hidden = !list.some((job) => !['queued', 'running', 'paused'].includes(job.status));
   els.jobs.replaceChildren(...list.map(renderJob));
   refreshHero();
 }
@@ -220,7 +234,7 @@ async function startDownload() {
 
   els.download.disabled = true;
   try {
-    const result = await send({ type: 'enqueue', urls, formats });
+    const result = await send({ type: 'enqueue', urls, formats, incognito: chrome.extension?.inIncognitoContext });
     if (result?.error) throw new Error(result.error);
 
     const notes = [];
@@ -255,11 +269,27 @@ async function setupPromo() {
 
 async function init() {
   els.version.textContent = `v${chrome.runtime.getManifest().version}`;
-  const [{ formats }, session, tabs] = await Promise.all([
-    chrome.storage.local.get('formats'),
+  await send({ type: 'ready' });
+  const [{ formats, remember }, session, tabs] = await Promise.all([
+    chrome.storage.local.get(['formats', 'remember']),
     chrome.storage.session.get('jobs'),
     chrome.tabs.query({ active: true, currentWindow: true }),
   ]);
+
+  $('remember-row').hidden = chrome.extension?.inIncognitoContext;
+  els.remember.checked = !!remember;
+  els.remember.addEventListener('change', async () => {
+    els.remember.disabled = true;
+    try {
+      const result = await send({ type: 'remember', enabled: els.remember.checked });
+      if (!result?.ok) throw new Error(result?.error || 'Could not update history.');
+    } catch (error) {
+      els.remember.checked = !els.remember.checked;
+      setFeedback(error.message, true);
+    } finally {
+      els.remember.disabled = false;
+    }
+  });
 
   const saved = normalizeFormats(formats);
   for (const input of els.formats) input.checked = saved.includes(input.value);

@@ -50,6 +50,9 @@ Both give the same files: PDF, Word (DOCX) and Text, single or bulk downloads, a
 
 ### Chrome extension
 
+Version 1.3.0 adds **Pause** and **Resume**. Turn on **Remember downloads**
+to restore the queue after closing Chrome. See [local history and PDF recovery](extension/README.md#pause-recovery-and-local-history).
+
 <p align="center">
   <img src="extension/screenshots/popup-this-page.png" alt="Extension popup on a Scribd presentation page, with PDF and Word selected" width="360">
   &nbsp;&nbsp;
