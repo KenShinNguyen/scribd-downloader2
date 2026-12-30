@@ -70,4 +70,5 @@ def test_quality_uses_viewer_layout_when_pdf_text_is_empty(tmp_path):
     pdf.write_bytes(b"not a real pdf")
     result = markdown_quality([page], md, pdf)
     assert result["reference"] == "viewer-layout"
-    assert result["status"] == "ok"
+    assert result["status"] == "review"
+    assert "pdf-unreadable" in result["issues"]
