@@ -38,7 +38,7 @@
 
 ## Two ways to use it
 
-Both versions export PDF, Word (DOCX) and plain text. Python also exports **Markdown** and optional JSON metadata. The Chrome extension also supports **Studocu** documents.
+Both versions export PDF, Word (DOCX) and plain text. Python also exports **Markdown**, optional JSON metadata and page-level quality reports. The Chrome extension also supports **Studocu** documents.
 
 | | Chrome extension | Python program |
 |---|---|---|
@@ -137,7 +137,7 @@ and does not publish the incomplete PDF.
 
 ---
 
-### Python package (1.5.0)
+### Python package (1.6.0)
 
 Keep the `scribd_downloader/` directory beside `scribd-downloader.py` when
 running from a checkout. Copying just the script is no longer sufficient.
@@ -212,7 +212,7 @@ python scribd-downloader.py --file links.txt --format all
 |--------|-------------|
 | `URL ...` | One or more Scribd links. If none are given (and no `--file`), you are prompted. |
 | `-f`, `--file PATH` | Text file with links, one per line. `-` reads from standard input. Can be repeated. |
-| `--format FORMATS` | Choose `pdf`, `txt`, `docx`, `md` (or `markdown`), or a comma-separated list. The default is `pdf`. As of 1.5.0, `all` includes Markdown. |
+| `--format FORMATS` | Choose `pdf`, `txt`, `docx`, `md` (or `markdown`), or a comma-separated list. The default is `pdf`. As of 1.6.0, `all` includes Markdown. |
 | `-o`, `--output-dir DIR` | Folder for the output files (created if missing). Default: current folder. |
 
 Bulk downloads run one document at a time (each Chrome instance can use 1.5-2.5 GB on large documents):
@@ -236,7 +236,7 @@ python -m scribd_downloader --file links.txt --format md --toc
 - **`--toc`** links to detected Markdown headings using unique IDs even for repeated titles. It requires a viewer that preserves HTML anchors. Without headings the outline is omitted.
 - **`--editable-word`** creates Word heading styles, bulleted paragraphs, inline pictures and native tables. Text can reflow, so page counts can change. Omit this switch to keep the original Word layout mode.
 - **`--metadata`** adds a UTF-8 JSON file per document. It records the document ID, URL-derived name, canonical source without query parameters, page count, timestamp, version and actual filenames and sizes. It omits passwords, local paths and document text. The file still identifies the document.
-- Text, Markdown and both Word modes use Unicode NFC for Vietnamese and other combining characters. No OCR is performed.
+- Text, Markdown and both Word modes use Unicode NFC for Vietnamese and other combining characters. OCR is optional and uses local Tesseract only for scanned full-page images.
 
 Table detection groups adjacent rows with aligned columns on one page. It needs at least three rows, or two when the first row is bold. Complex tables with merged cells, wrapped text, missing values or grid lines can require manual correction. Ambiguous columns stay as text.
 
@@ -245,6 +245,27 @@ Table detection groups adjacent rows with aligned columns on one page. It needs 
 When exporting Markdown with `--metadata`, check `markdown_quality.status` and the per-page `issues` in JSON. The reference is the text extracted by pypdf from the PDF exported in the same run. Without PDF, the viewer layout provides a less independent check. The report flags empty text, replacement characters, changes in number sequence, missing common Vietnamese or English negations, page order issues and word overlap below 95%. Overlap counts matching occurrences and ignores word order. Review warnings against the source. An `ok` result only means these checks found no issues.
 
 The linked outline follows the [OpenDataLoader fork's Markdown checker](https://github.com/KenShinNguyen/opendataloader-pdf/blob/451b7e591406af0ebe7d21d5addb469ad57a63cd/scripts/check-markdown-quality.py). Page review draws on its [Books workflow](https://github.com/KenShinNguyen/opendataloader-pdf/blob/451b7e591406af0ebe7d21d5addb469ad57a63cd/scripts/books/README.md). Neither Java nor the OpenDataLoader package is required.
+
+### OCR and quality review in Python 1.6.0
+
+Scanned pages can be read locally with Tesseract. Install Tesseract and its
+Vietnamese language data before using OCR.
+
+```bash
+python scribd-downloader.py --file links.txt --format all --ocr --ocr-lang vie+eng \
+  --metadata --quality-html -o exports
+```
+
+OCR runs only when a page has no extracted text and contains a full-page image.
+The OCR words are placed back into page coordinates, so TXT, Markdown and both
+Word modes can use them. Set `SCRIBD_TESSERACT_CMD` when Tesseract is not on
+PATH. OCR runs locally; page images are not uploaded by this project.
+
+The JSON manifest stores page-level quality findings. `--quality-html` writes
+a self-contained `.quality.html` report with page numbers, overlap scores and
+issue codes. Findings such as `check-numbers`, `check-negation`, `lost-glyph`
+and `low-word-overlap` require visual review. The report contains no document
+text.
 
 ### Format comparison
 
@@ -422,6 +443,9 @@ one automatically and now reports an error.
 | `--editable-word` / `--no-editable-word` | `SCRIBD_EDITABLE_WORD` | 0 | Reflowable Word output when DOCX is requested |
 | `--toc` / `--no-toc` | `SCRIBD_TOC` | 0 | Linked Markdown outline |
 | `--metadata` / `--no-metadata` | `SCRIBD_METADATA` | 0 | JSON manifest and Markdown checks |
+| `--ocr` / `--no-ocr` | `SCRIBD_OCR` | 0 | Local Tesseract OCR for scanned pages |
+| `--ocr-lang LANGS` | `SCRIBD_OCR_LANG` | `vie+eng` | Tesseract language list |
+| `--quality-html` / `--no-quality-html` | `SCRIBD_QUALITY_HTML` | 0 | Self-contained page-level quality report |
 | `--headless` / `--no-headless` | `SCRIBD_HEADLESS` | 1 | Use 1/0, yes/no, on/off or true/false |
 
 ```bash
@@ -436,6 +460,8 @@ python -m scribd_downloader --file links.txt --batch-size 4 --format all
 | `cli.py`, `config.py`, `urls.py` | Commands, validated settings, links and filenames |
 | `pipeline.py` | One document per browser session and cleanup |
 | `browser.py`, `diagnostics.py`, `printing.py` | Chrome setup, viewer readiness, page loading and print styles |
+| `extraction.py`, `layout.py`, `images.py`, `ocr.py` | Read page geometry, reconstruct paragraphs, images and optional local OCR |
+| `quality.py`, `quality_html.py` | Compare Markdown page by page and write an HTML review report |
 | `extraction.py`, `layout.py`, `images.py` | Read page geometry, reconstruct paragraphs and process images |
 | `structure.py`, `markdown.py`, `editable.py` | Detect structured blocks for Markdown and editable Word |
 | `metadata.py`, `quality.py` | Record output files and flag pages needing review |

@@ -78,6 +78,12 @@ def build_arg_parser():
                         help="Use flowing text, headings and native tables for DOCX.")
     parser.add_argument("--toc", action=argparse.BooleanOptionalAction,
                         help="Add a linked outline to Markdown when headings are detected.")
+    parser.add_argument("--ocr", action=argparse.BooleanOptionalAction,
+                        help="Run local Tesseract OCR on scanned full-page images.")
+    parser.add_argument("--ocr-lang", default=None,
+                        help="Tesseract language list, for example vie+eng.")
+    parser.add_argument("--quality-html", action=argparse.BooleanOptionalAction,
+                        help="Write a self-contained HTML page-level Markdown quality report.")
     parser.add_argument("--metadata", action=argparse.BooleanOptionalAction,
                         help="Write a JSON file with source ID, page count and output filenames.")
     parser.add_argument("--version", action="version", version=f"scribd-downloader {__version__}")
@@ -146,6 +152,9 @@ def main(argv=None):
             toc=args.toc,
             metadata=args.metadata,
             editable_word=args.editable_word,
+            ocr=args.ocr,
+            ocr_lang=args.ocr_lang,
+            quality_html=args.quality_html,
         )
     except ValueError as error:
         parser.error(str(error))
