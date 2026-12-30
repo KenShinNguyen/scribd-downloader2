@@ -31,6 +31,9 @@ class Settings:
     editable_word: bool = False
     metadata: bool = False
     toc: bool = False
+    ocr: bool = False
+    ocr_lang: str = "vie+eng"
+    quality_html: bool = False
 
     def __post_init__(self):
         for item in fields(self):
@@ -39,6 +42,10 @@ class Settings:
             if item.type is bool:
                 if type(value) is not bool:
                     raise ValueError(f"{key} must be a boolean")
+                continue
+            if item.type is str:
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"{key} must be a non-empty string")
                 continue
             minimum = {"page_load_timeout": 10, "print_retries": 0}.get(item.name, 1)
             if type(value) is not int or value < minimum:
@@ -54,10 +61,11 @@ class Settings:
             if item.name in values or key not in env:
                 continue
             try:
-                convert = _boolean if item.type is bool else int
+                convert = _boolean if item.type is bool else str if item.type is str else int
                 values[item.name] = convert(env[key])
             except ValueError:
-                expected = "a boolean (1/0, yes/no, true/false, on/off)" if item.type is bool else "an integer"
+                expected = ("a boolean (1/0, yes/no, true/false, on/off)" if item.type is bool
+                            else "a non-empty string" if item.type is str else "an integer")
                 raise ValueError(f"{key} must be {expected}") from None
         return cls(**values)
 

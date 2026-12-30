@@ -24,6 +24,10 @@ from scribd_downloader.diagnostics import (
 )
 from scribd_downloader.editable import write_editable_docx
 from scribd_downloader.markdown import render_markdown, write_markdown_file
+from scribd_downloader.metadata import write_metadata
+from scribd_downloader.ocr import find_tesseract, ocr_page
+from scribd_downloader.quality import markdown_quality
+from scribd_downloader.quality_html import write_quality_html
 from scribd_downloader.extraction import extract_page_content
 from scribd_downloader.images import apply_picture_crop, crop_image_data, fetch_image_bytes
 from scribd_downloader.layout import (

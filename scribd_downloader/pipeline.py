@@ -12,9 +12,11 @@ from .editable import write_editable_docx
 from .extraction import extract_page_content
 from .markdown import write_markdown_file
 from .metadata import write_metadata
+from .ocr import ocr_page
 from .pdf import save_pdf_pages_individually
 from .printing import inject_print_styles, prepare_document_for_print
 from .quality import markdown_quality
+from .quality_html import write_quality_html
 from .text import write_text_file
 from .urls import redact_url
 from .word import write_docx_file
@@ -41,7 +43,7 @@ def download_document(job, formats, output_dir, *, settings=None):
 
     saved = {}
     extracted_pages = []
-    wants_content = any(fmt in output_paths for fmt in ("txt", "docx", "md"))
+    wants_content = any(fmt in output_paths for fmt in ("txt", "docx", "md")) or settings.ocr
 
     with tempfile.TemporaryDirectory(
         prefix="scribd-chrome-profile-"
@@ -112,6 +114,8 @@ def download_document(job, formats, output_dir, *, settings=None):
                     if (not page or page["pageNum"] != number
                             or page["width"] <= 0 or page["height"] <= 0):
                         raise RuntimeError(f"Could not read page {number}.")
+                if settings.ocr:
+                    batch = [ocr_page(page, settings.ocr_lang) for page in batch]
                 extracted_pages.extend(batch)
 
             saved_path = save_pdf_pages_individually(
@@ -153,13 +157,17 @@ def download_document(job, formats, output_dir, *, settings=None):
         saved["docx"] = writer(extracted_pages, output_paths["docx"])
         print(f"DOCX saved successfully to: {saved['docx']}")
 
+    quality = None
+    if "md" in saved and (settings.metadata or settings.quality_html):
+        quality = markdown_quality(extracted_pages, saved["md"], saved.get("pdf"))
+        if quality["status"] == "review":
+            print("  Warning: review the Markdown quality findings in the JSON/HTML report.")
+    if settings.quality_html and quality is not None:
+        quality_path = os.path.join(output_dir, f"{job['base_name']}.quality.html")
+        saved["quality_html"] = write_quality_html(quality, quality_path)
+        print(f"Quality report saved successfully to: {saved['quality_html']}")
     if settings.metadata:
         filename = os.path.join(output_dir, f"{job['base_name']}.json")
-        quality = None
-        if "md" in saved:
-            quality = markdown_quality(extracted_pages, saved["md"], saved.get("pdf"))
-            if quality["status"] == "review":
-                print("  Warning: review the Markdown quality findings in the JSON file.")
         saved["json"] = write_metadata(job, total_pages, saved, filename, quality=quality)
         print(f"Metadata saved successfully to: {saved['json']}")
 

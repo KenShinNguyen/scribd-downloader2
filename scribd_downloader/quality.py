@@ -61,6 +61,7 @@ def markdown_quality(pages, markdown_path, pdf_path=None):
             document_issues.append("pdf-unreadable")
 
     results = []
+    reference_kind = "pdf" if pdf is not None else "viewer-layout"
     for index, page in enumerate(pages):
         number = page["pageNum"]
         reference = None
@@ -68,6 +69,9 @@ def markdown_quality(pages, markdown_path, pdf_path=None):
         if pdf is not None:
             try:
                 reference = pdf.pages[index].extract_text()
+                if not reference or not reference.strip():
+                    reference = None
+                    reference_kind = "viewer-layout"
             except Exception:
                 issues.append("pdf-text-unavailable")
         if reference is None:
@@ -82,7 +86,7 @@ def markdown_quality(pages, markdown_path, pdf_path=None):
             "issues": issues + findings,
         })
     return {
-        "reference": "pdf" if pdf is not None else "viewer-layout",
+        "reference": reference_kind,
         "status": "review" if document_issues or any(r["issues"] for r in results) else "ok",
         "issues": document_issues,
         "pages": results,

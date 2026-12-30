@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scribd-downloader2"
-description = "Export Scribd documents as PDF, TXT and DOCX"
+description = "Export Scribd documents as PDF, TXT, DOCX and Markdown"
 requires-python = ">=3.10"
 dynamic = ["version", "dependencies"]
 
