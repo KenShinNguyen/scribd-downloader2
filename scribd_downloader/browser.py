@@ -355,7 +355,13 @@ def load_all_pages(driver):
 
 
 def load_page_batch(driver, page_numbers, *, settings=None):
-    """Load one bounded batch of page DOM and image assets."""
+    """
+    Load one bounded batch of page DOM, image assets and web fonts.
+
+    Returns:
+        {"broken_images": [page numbers], "fonts_pending": bool} for problems
+        that remain after retrying but still leave the page printable.
+    """
     page_timeout = (settings or Settings.from_env()).page_load_timeout
     configure_command_timeout(
         driver,
@@ -381,6 +387,74 @@ def load_page_batch(driver, page_numbers, *, settings=None):
             error: null
         }));
         const startedAt = Date.now();
+        const IMAGE_RETRIES = 3;
+        const FONT_WAIT_MS = 30000;
+        const retries = new Map();
+        let fontTicks = 0;
+        let fontWaitStartedAt = null;
+
+        // An image that failed to download is also "complete", but it has no
+        // pixels. Images without a source are placeholders, not failures.
+        function isBroken(image) {
+            return image.complete && image.naturalWidth === 0 &&
+                Boolean(image.currentSrc || image.getAttribute('src'));
+        }
+
+        // True while the image is loading or has retries left.
+        function isPending(image) {
+            if (!image.complete) {
+                return true;
+            }
+            if (!isBroken(image)) {
+                return false;
+            }
+            const retry = retries.get(image) || {count: 0, at: 0};
+            if (!retry.at) {
+                if (retry.count >= IMAGE_RETRIES) {
+                    return false;
+                }
+                retry.count += 1;
+                retry.at = Date.now() + 250 * retry.count;
+                retries.set(image, retry);
+            } else if (Date.now() >= retry.at) {
+                retry.at = 0;
+                const source = image.src;
+                image.src = '';
+                image.src = source;
+            }
+            return true;
+        }
+
+        function finish(failed) {
+            clearInterval(timer);
+            done({
+                supported: true,
+                failed,
+                brokenImages: states
+                    .filter((state) => state.page && state.page.innerPageElem &&
+                        Array.from(
+                            state.page.innerPageElem.querySelectorAll('img')
+                        ).some(isBroken))
+                    .map((state) => state.pageNum),
+                fontsPending: Boolean(
+                    document.fonts && document.fonts.status !== 'loaded'
+                )
+            });
+        }
+
+        // Layout starts the font downloads, so force it before asking, and
+        // require two quiet checks in a row.
+        function fontsSettled() {
+            if (!document.fonts) {
+                return true;
+            }
+            document.body.getBoundingClientRect();
+            fontTicks = document.fonts.status === 'loaded' ? fontTicks + 1 : 0;
+            if (fontWaitStartedAt === null) {
+                fontWaitStartedAt = Date.now();
+            }
+            return fontTicks >= 2 || Date.now() - fontWaitStartedAt >= FONT_WAIT_MS;
+        }
 
         for (const state of states) {
             if (!state.page) {
@@ -425,45 +499,35 @@ def load_page_batch(driver, page_numbers, *, settings=None):
                 const images = Array.from(
                     page.innerPageElem.querySelectorAll('img')
                 );
-                const pending = images.filter((image) => !image.complete);
+                const pending = images.filter(isPending);
 
                 if (pending.length === 0) {
                     ready += 1;
                 }
             }
 
-            if (ready === states.length) {
-                clearInterval(timer);
-                done({
-                    supported: true,
-                    failed: states
-                        .filter((state) => state.error)
-                        .map((state) => ({
-                            pageNum: state.pageNum,
-                            reason: state.error
-                        }))
-                });
+            const errors = states
+                .filter((state) => state.error)
+                .map((state) => ({pageNum: state.pageNum, reason: state.error}));
+            if (ready === states.length && (errors.length || fontsSettled())) {
+                finish(errors);
                 return;
             }
 
             if (Date.now() - startedAt >= timeoutMs) {
-                clearInterval(timer);
-                done({
-                    supported: true,
-                    failed: states
-                        .filter((state) => (
-                            state.error ||
-                            !state.page ||
-                            !state.page.innerPageElem ||
-                            Array.from(
-                                state.page.innerPageElem.querySelectorAll('img')
-                            ).some((image) => !image.complete)
-                        ))
-                        .map((state) => ({
-                            pageNum: state.pageNum,
-                            reason: state.error || 'page or image load timed out'
-                        }))
-                });
+                finish(states
+                    .filter((state) => (
+                        state.error ||
+                        !state.page ||
+                        !state.page.innerPageElem ||
+                        Array.from(
+                            state.page.innerPageElem.querySelectorAll('img')
+                        ).some((image) => !image.complete)
+                    ))
+                    .map((state) => ({
+                        pageNum: state.pageNum,
+                        reason: state.error || 'page or image load timed out'
+                    })));
             }
         }, 50);
         """,
@@ -480,6 +544,11 @@ def load_page_batch(driver, page_numbers, *, settings=None):
             for item in result["failed"]
         )
         raise RuntimeError(f"Failed to load Scribd page(s): {details}")
+
+    return {
+        "broken_images": result.get("brokenImages", []),
+        "fonts_pending": result.get("fontsPending", False),
+    }
 
 
 def release_page_batch(driver, page_numbers):

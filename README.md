@@ -122,6 +122,11 @@ or unmeasurable Scribd page gets up to three more print attempts. If a page
 still fails or the merged sheet count is wrong, the script reports an error
 and does not publish the incomplete PDF.
 
+Each batch waits for its web fonts and retries failed images up to three
+times. If an image still cannot be downloaded, or fonts are still loading after
+30 seconds, the file is saved and a warning lists the pages to check. File names
+longer than 200 bytes are shortened so that they can always be saved.
+
 ## Installation
 
 1. **Clone the repository**
@@ -495,17 +500,17 @@ On Windows PowerShell, use `$env:SCRIBD_E2E="1"; python -m pytest -m e2e -v`. To
 
 | Test file | Tests | What it checks |
 |-----------|------:|----------------|
-| `tests/test_urls.py` | 36 | Accepts `www`, locale (`de.`/`es.`/`fr.`), no-`www`, no-scheme, `http`, uppercase, no-title, `/doc/` and `/embeds/` links. Rejects lookalike domains (`notscribd.com`, `evil-scribd.com`, `scribd.com.evil.com`) and non-document pages. Keeps and URL-encodes `secret_password`, redacts it in output. Safe filenames. |
-| `tests/test_integrity.py` | 6 | Concurrent saves, collisions, cleanup, retries and PDF sheet counts. |
+| `tests/test_urls.py` | 38 | Accepts `www`, locale (`de.`/`es.`/`fr.`), no-`www`, no-scheme, `http`, uppercase, no-title, `/doc/` and `/embeds/` links. Rejects lookalike domains (`notscribd.com`, `evil-scribd.com`, `scribd.com.evil.com`) and non-document pages. Keeps and URL-encodes `secret_password`, redacts it in output. Safe filenames. |
+| `tests/test_integrity.py` | 7 | Concurrent saves, collisions, cleanup, retries and PDF sheet counts. |
 | `tests/test_config.py` | 12 | Entry points, CLI precedence, validation, Chrome options and timeouts, batch sizes and retry limits. |
-| `tests/test_cli.py` | 10 | Format parsing, default arguments match the old behaviour, links from arguments / files / stdin / prompt, duplicate removal, name clashes, bulk run continues after a failure with the right summary and exit code. |
+| `tests/test_cli.py` | 15 | Format parsing, default arguments match the old behaviour, links from arguments / files / stdin / prompt, duplicate removal, name clashes, bulk run continues after a failure with the right summary and exit code. |
 | `tests/test_diagnostics.py` | 13 | Waits until the page count is stable, survives script errors while loading, times out cleanly. Recognises Cloudflare checks, blocked access, missing documents (Scribd's real "Document Not Found" text), bad `secret_password`, private documents and login walls. Saves debug screenshot + HTML and never prints the password. |
 | `tests/test_layout.py` | 34 | Rebuilding text from positioned HTML: joining runs, spaces vs punctuation, non-breaking spaces, bullets drawn in tiny fonts or as tiny sprite images, column gaps to tabs, wrapped lines, hyphenation, list items, bold lead-ins, headings, centring, styles, reading order of text and images, colour parsing. |
 | `tests/test_export_files.py` | 6 | TXT output exactly. DOCX keeps fonts, sizes, bold/italic, colours, centring, right-aligned tab stops, enlarged bullets, one section per page size (portrait/landscape), cropped sprite images. DOCX is still written when images fail to download or are invalid. |
 | `tests/test_fidelity.py` | 9 | Hidden text under JPEG/PNG patches in edited PDFs (and kept for full-page scans and text inside boxes), fill-in blanks drawn as images, boxes placed behind text, letter spacing only for real spaced-out text. Word layout: one section per Scribd page, margins from the text area, exact line heights, hanging indents, wrapping inside boxes, floating "behind text" pictures anchored to their paragraph. |
 | `tests/test_page_fit.py` | 11 | Keeping Word pages identical to Scribd pages: repeating footers detected (one-off text near the bottom is not) and written to the real Word footer, table-of-contents dot leaders as dotted right tabs, line widths including spaces between runs, condensing (never stretching) wider substitute fonts, run properties in the order Word requires, side-by-side images and rules floating, rules anchored under their text, Private Use Area bullets. |
 | `tests/test_structured_export.py` | 15 | Tables, headings, Unicode, metadata privacy, linked outlines and quality warnings. |
-| `tests/test_local_browser.py` | 1 | Local Chromium export across two batches, including Word table shape and reading order. |
+| `tests/test_local_browser.py` | 2 | Local Chromium export across two batches, including Word table shape and reading order. Waiting for web fonts and retrying failed images. |
 | `tests/test_e2e.py` | 1 | Bulk download of real documents from a links file with `--format all`: a `de.scribd.com` link (8 pages) and a no-`www`, no-scheme link (2 pages, columns and bullets). Checks PDF page count, one TXT page marker per PDF page, and real text in TXT and DOCX. |
 
 ### Previous Windows benchmark

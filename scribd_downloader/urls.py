@@ -8,6 +8,10 @@ INVALID_URL = "Invalid Scribd URL"
 # Characters that are not allowed in Windows filenames (plus control chars).
 UNSAFE_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
+# File systems allow 255 bytes per name. Leave room for a document id, a
+# collision suffix and the longest extension (.quality.html).
+MAX_FILENAME_BYTES = 200
+
 
 def is_scribd_host(hostname):
     """Return True only for scribd.com and its real subdomains."""
@@ -103,7 +107,8 @@ def redact_url(url):
 def sanitize_filename(name, fallback="scribd_document"):
     """Make a string safe to use as a filename on Windows, macOS and Linux."""
     name = UNSAFE_FILENAME_CHARS.sub("_", name or "").strip().strip(".")
-    return name or fallback
+    name = name.encode("utf-8", "ignore")[:MAX_FILENAME_BYTES].decode("utf-8", "ignore")
+    return name.rstrip(" .") or fallback
 
 
 def get_base_name_from_url(url):

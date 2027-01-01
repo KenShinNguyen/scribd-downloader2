@@ -97,3 +97,22 @@ def test_filename_from_url(sd, url, expected):
 )
 def test_sanitize_filename(sd, name, expected):
     assert sd.sanitize_filename(name) == expected
+
+
+def test_long_titles_fit_the_file_system(sd, tmp_path):
+    title = "Giáo-trình-kế-toán-tài-chính-" * 12
+    jobs, _ = sd.plan_downloads(
+        [f"scribd.com/document/{number}/{title}" for number in (123456789, 987654321)]
+    )
+    names = [job["base_name"] for job in jobs]
+    assert len(set(names)) == 2
+    for name in names:
+        assert title.startswith(name.removesuffix("-987654321"))
+        for _ in range(2):  # the second save adds " (1)"
+            sd.write_text_file([], tmp_path / f"{name}.quality.html")
+    assert len(list(tmp_path.iterdir())) == 4
+
+
+def test_sanitize_filename_has_no_trailing_space_or_dot(sd):
+    assert sd.sanitize_filename("abc .") == "abc"
+    assert sd.sanitize_filename("a" * 199 + " .pdf") == "a" * 199

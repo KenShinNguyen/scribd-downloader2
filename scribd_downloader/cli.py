@@ -6,8 +6,6 @@ import os
 import sys
 from dataclasses import asdict
 
-from selenium.common.exceptions import WebDriverException
-
 from . import __version__
 from .config import SUPPORTED_FORMATS, Settings
 from .pipeline import download_document
@@ -197,14 +195,10 @@ def main(argv=None):
         try:
             download_document(job, args.formats, args.output_dir, settings=settings)
             successes.append(job)
-        except (
-            RuntimeError,
-            WebDriverException,
-            OSError,
-        ) as error:
-            print(
-                f"Export failed: {error}"
-            )
+        except Exception as error:
+            # Timeouts and broken files raise many unrelated types (urllib3,
+            # subprocess, pypdf, ...). None of them may stop the other documents.
+            print(f"Export failed: {str(error) or type(error).__name__}")
             failures.append((job, error))
 
     if len(jobs) > 1:
