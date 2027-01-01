@@ -38,8 +38,10 @@ def test_failed_publish_cleans_up(sd, tmp_path, monkeypatch):
 def export(sd, tmp_path, monkeypatch):
     driver = Mock()
     driver.execute_script.return_value = 3
-    for name in ("configure_command_timeout", "load_page_batch", "release_page_batch"):
+    for name in ("configure_command_timeout", "release_page_batch"):
         monkeypatch.setattr(pdf, name, Mock())
+    monkeypatch.setattr(pdf, "load_page_batch", Mock(
+        return_value={"broken_images": [2], "fonts_pending": True}))
     monkeypatch.setattr(pdf.time, "sleep", Mock())
     target = tmp_path / "report.pdf"
     target.write_bytes(b"previous")
@@ -74,6 +76,13 @@ def test_page_recovers_on_last_retry(export, tmp_path):
     assert Path(path).name == "report (1).pdf"
     assert [p.mediabox.width for p in PdfReader(path).pages] == [100, 101, 102]
     assert (tmp_path / "report.pdf").read_bytes() == b"previous"
+
+
+def test_incomplete_assets_are_reported(export, capsys):
+    export(0)
+    output = capsys.readouterr().out
+    assert "images could not be downloaded on page(s) 2." in output
+    assert "fonts were still loading on page(s) 1, 2, 3." in output
 
 
 def test_wrong_merged_page_count(export):

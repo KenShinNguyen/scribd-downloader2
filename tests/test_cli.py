@@ -2,8 +2,13 @@
 
 import argparse
 import io
+import subprocess
+from http.client import IncompleteRead
+from unittest.mock import Mock
 
 import pytest
+from pypdf.errors import PdfReadError
+from urllib3.exceptions import ReadTimeoutError
 
 from scribd_downloader import cli
 
@@ -94,6 +99,25 @@ def test_main_bulk_downloads_continue_after_a_failure(sd, monkeypatch, tmp_path,
     output = capsys.readouterr().out
     assert "Summary: 2 succeeded, 1 failed." in output
     assert "FAILED Report-222: No printable document pages were detected." in output
+
+
+@pytest.mark.parametrize("error", [
+    subprocess.TimeoutExpired("tesseract", 180),
+    ReadTimeoutError(None, "/session", "Read timed out."),
+    PdfReadError("broken"),
+    IncompleteRead(b""),
+    AssertionError(),
+])
+def test_unexpected_errors_do_not_stop_the_batch(monkeypatch, tmp_path, capsys, error):
+    download = Mock(side_effect=[error, {}])
+    monkeypatch.setattr(cli, "download_document", download)
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main([A, C, "-o", str(tmp_path)])
+    assert exit_info.value.code == 1
+    assert download.call_count == 2
+    output = capsys.readouterr().out
+    assert f"Export failed: {str(error) or 'AssertionError'}" in output
+    assert "Summary: 1 succeeded, 1 failed." in output
 
 
 def test_main_succeeds_with_exit_code_zero(sd, monkeypatch):

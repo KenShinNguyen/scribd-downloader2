@@ -332,6 +332,8 @@ def save_pdf_pages_individually(
         prefix="scribd-pdf-pages-"
     )
     page_files = []
+    broken_image_pages = []
+    pending_font_pages = []
 
     try:
         for index in range(page_count):
@@ -347,7 +349,10 @@ def save_pdf_pages_individually(
                     f"  Loading page batch "
                     f"{index + 1}-{batch_end}/{page_count}..."
                 )
-                load_page_batch(driver, batch_page_numbers, settings=settings)
+                loaded = load_page_batch(driver, batch_page_numbers, settings=settings)
+                broken_image_pages.extend(loaded["broken_images"])
+                if loaded["fonts_pending"]:
+                    pending_font_pages.extend(batch_page_numbers)
                 # Loading temporarily sets the transport timeout for the async script.
                 configure_command_timeout(driver, timeout_seconds)
                 if on_batch_loaded is not None:
@@ -373,6 +378,18 @@ def save_pdf_pages_individually(
                     driver,
                     batch_page_numbers,
                 )
+
+        # Printed after the page-by-page log so the warning is easy to see.
+        if broken_image_pages:
+            print(
+                "  Warning: some images could not be downloaded on page(s) "
+                f"{', '.join(map(str, broken_image_pages))}. Check these pages and try again."
+            )
+        if pending_font_pages:
+            print(
+                "  Warning: fonts were still loading on page(s) "
+                f"{', '.join(map(str, pending_font_pages))}. Text may look different there."
+            )
 
         if not write_pdf:
             return None
